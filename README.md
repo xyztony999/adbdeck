@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/lockup.svg" alt="adbdeck — ADB 可视化客户端 + MCP 服务" width="372" height="112" />
+  <img src="brand/lockup.svg" alt="adbdeck — ADB 可视化客户端 + MCP 服务" width="352" height="112" />
 </p>
 
 # adbdeck

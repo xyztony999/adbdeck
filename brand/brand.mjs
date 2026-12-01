@@ -37,8 +37,8 @@ const geo = (size) => (size <= 24
   ? { frame: SMALL_FRAME, chevron: SMALL_CHEVRON, stroke: SMALL_STROKE, underscore: false, badge: false }
   : { frame: FRAME, chevron: CHEVRON, stroke: STROKE, underscore: true, badge: size > 32 });
 
-/** 底板 + 图形的 SVG 片段（不含 <svg> 外壳），gradientId 由调用方保证唯一 */
-function tileInner(gradientId) {
+/** 底板 + 图形的 SVG 片段（不含 <svg> 外壳，供外层 <g transform> 摆放），gradientId 由调用方保证唯一 */
+export function tileInner(gradientId) {
   const g = geo(64);
   const [x, y] = [32 - g.frame.w / 2, 32 - g.frame.h / 2];
   return [
@@ -63,9 +63,9 @@ export function tileSvg(gradientId = 'adbdeck-g') {
 export function lockupSvg(gradientId = 'adbdeck-lockup-g') {
   const tile = `<g transform="translate(24 24)">${tileInner(gradientId)}</g>`;
   return [
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 372 112" role="img" aria-label="adbdeck">',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 352 112" role="img" aria-label="adbdeck">',
     defs(gradientId),
-    '<rect x="1" y="1" width="370" height="110" rx="24" fill="#0a0f19" stroke="#1f2b40" stroke-width="2"/>',
+    '<rect x="1" y="1" width="350" height="110" rx="24" fill="#0a0f19" stroke="#1f2b40" stroke-width="2"/>',
     tile,
     `<text x="108" y="73" font-family="'Segoe UI Variable Display','Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="48" font-weight="700" letter-spacing="-0.5" fill="${WHITE}">adb<tspan fill="${GREEN}">deck</tspan></text>`,
     '</svg>\n',
