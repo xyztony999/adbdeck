@@ -1,0 +1,109 @@
+/* 暗色优先（PageSpec 1.4 / EW-01）：AntD 暗色算法 + CSS 变量，不做第二套主题开关 */
+:root {
+  --adb-bg: #141414;
+  --adb-bg-elevated: #1f1f1f;
+  --adb-bg-container: #1d1d1d;
+  --adb-bg-hover: #262626;
+  --adb-border: #303030;
+  --adb-text: #e6e6e6;
+  --adb-text-secondary: #a6a6a6;
+  --adb-primary: #1677ff;
+  --adb-success: #49aa19;
+  --adb-error: #dc4446;
+  --adb-warning: #d89614;
+  --adb-purple: #642ab5;
+  --adb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  --adb-sidebar-width: 280px;
+  --adb-bar-height: 44px;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--adb-bg);
+  color: var(--adb-text);
+  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-size: 13px;
+  line-height: 1.5715;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: var(--adb-mono);
+  font-size: 12px;
+}
+
+.secondary {
+  color: var(--adb-text-secondary);
+}
+
+.copyable {
+  cursor: pointer;
+}
+
+.copyable:hover {
+  color: var(--adb-primary);
+}
+
+.page {
+  padding: 16px 20px 24px;
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.page-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-clickable {
+  cursor: pointer;
+}
+
+::selection {
+  background: rgba(22, 119, 255, 0.4);
+}
+
+/* 滚动条（暗色） */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #4a4a4a;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

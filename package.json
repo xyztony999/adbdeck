@@ -1,0 +1,36 @@
+{
+  "name": "adbdeck",
+  "version": "0.1.0",
+  "private": true,
+  "description": "adbdeck — ADB 可视化客户端 + 配套 MCP 服务（Electron + Vue3 + TypeScript）",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server && npm run build -w adbdeck-desktop",
+    "build:server": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server",
+    "build:desktop": "npm run build -w @adbdeck/core && npm run build -w adbdeck-desktop",
+    "test": "vitest run",
+    "test:server": "vitest run --project server",
+    "test:desktop": "vitest run --project desktop --project desktop-ui",
+    "test:coverage": "vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary",
+    "typecheck": "npm run typecheck -w @adbdeck/core && npm run typecheck -w @adbdeck/mcp-server && npm run typecheck -w adbdeck-desktop",
+    "dev": "npm run dev -w adbdeck-desktop",
+    "dist:win": "npm run dist:win -w adbdeck-desktop"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/ws": "^8.18.0",
+    "@vitest/coverage-v8": "^4.1.12",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.0.0",
+    "vitest": "^4.1.12"
+  }
+}

@@ -1,0 +1,257 @@
+{
+  "_generated": {
+    "version": 3,
+    "note": "本文件由 engine-gui 文档中心根据项目架构自动生成，可手工编辑（编辑后原样生效）；删除本文件后下次访问将按最新架构重新生成。",
+    "generatedAt": "2026-12-01T10:55:43.617Z",
+    "generator": "engine-gui doc-center 生成器（/dc/api/domains · /api/projects/:id/funcview）"
+  },
+  "names-map": {},
+  "module-docs": {
+    "domains": {
+      "设备控制台": {
+        "name": "设备控制台",
+        "layer": "核心业务域",
+        "related": "活动追溯、客户端配置",
+        "fishbone": {
+          "spine": [
+            {
+              "code": "AGG-1",
+              "name": "设备",
+              "desc": "serial、state、model、brand、transport、connectionMode"
+            }
+          ],
+          "upperRibs": [],
+          "lowerRibs": []
+        }
+      },
+      "MCP 接入": {
+        "name": "MCP 接入",
+        "layer": "支撑业务域",
+        "related": "客户端配置（读取服务名等槽位）",
+        "fishbone": {
+          "spine": [
+            {
+              "code": "AGG-1",
+              "name": "MCP 注册",
+              "desc": "tool、configPath、command、args、backupPath、backupAt、registeredA…"
+            }
+          ],
+          "upperRibs": [],
+          "lowerRibs": []
+        }
+      },
+      "活动追溯": {
+        "name": "活动追溯",
+        "layer": "支撑业务域",
+        "related": "设备控制台",
+        "fishbone": {
+          "spine": [
+            {
+              "code": "AGG-1",
+              "name": "活动事件",
+              "desc": "id、type、serial、source、at、payload"
+            }
+          ],
+          "upperRibs": [],
+          "lowerRibs": []
+        }
+      },
+      "客户端配置": {
+        "name": "客户端配置",
+        "layer": "基础数据域",
+        "related": "设备控制台",
+        "fishbone": {
+          "spine": [
+            {
+              "code": "AGG-1",
+              "name": "客户端设置",
+              "desc": "adbPath、locale、lastSerial、hubPort、rememberLastDevice"
+            },
+            {
+              "code": "AGG-2",
+              "name": "连接档案",
+              "desc": "id、alias、host、port、connectionMode、lastConnectedAt"
+            },
+            {
+              "code": "AGG-3",
+              "name": "配对记录",
+              "desc": "id、host、port、alias、pairedAt"
+            }
+          ],
+          "upperRibs": [],
+          "lowerRibs": []
+        }
+      }
+    },
+    "domainDetails": {
+      "设备控制台": {
+        "description": "设备发现与状态、两种无线接入（配对码 / adb tcpip）、截图与触控、应用、文件、命令、日志——全部 adb 能力的唯一实现与操作记录",
+        "tablePrefix": "",
+        "tableCount": 0,
+        "aggregateRoot": "设备",
+        "objects": [
+          {
+            "name": "设备",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          },
+          {
+            "name": "连接方式",
+            "table": "",
+            "type": "child",
+            "relation": "嵌入 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "设备属性",
+            "table": "",
+            "type": "child",
+            "relation": "嵌入 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "应用",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "文件条目",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "截图",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "输入事件",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "文件传输",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "命令记录",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "日志会话",
+            "table": "",
+            "type": "child",
+            "relation": "隶属 设备",
+            "parent": "设备",
+            "condition": ""
+          },
+          {
+            "name": "日志行",
+            "table": "",
+            "type": "child",
+            "relation": "嵌入 日志会话",
+            "parent": "日志会话",
+            "condition": ""
+          },
+          {
+            "name": "配对流程",
+            "table": "",
+            "type": "entity",
+            "relation": "—（独立于设备创建；输出写回 设备 与 配对记录）",
+            "parent": null,
+            "condition": ""
+          }
+        ]
+      },
+      "MCP 接入": {
+        "description": "把 MCP 服务登记到 ZCode / Cursor / Codex 配置：写前备份、只增改本服务条目、校验、失败回滚",
+        "tablePrefix": "",
+        "tableCount": 0,
+        "aggregateRoot": "MCP 注册",
+        "objects": [
+          {
+            "name": "MCP 注册",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          }
+        ]
+      },
+      "活动追溯": {
+        "description": "两端（客户端 / MCP）操作事件的统一留痕与呈现：活动流水、截图墙",
+        "tablePrefix": "",
+        "tableCount": 0,
+        "aggregateRoot": "活动事件",
+        "objects": [
+          {
+            "name": "活动事件",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          }
+        ]
+      },
+      "客户端配置": {
+        "description": "adb 路径、偏好、无线地址档案、配对元数据等用户配置的持久化",
+        "tablePrefix": "",
+        "tableCount": 0,
+        "aggregateRoot": "客户端设置",
+        "objects": [
+          {
+            "name": "客户端设置",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          },
+          {
+            "name": "连接档案",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          },
+          {
+            "name": "配对记录",
+            "table": "",
+            "type": "aggregate",
+            "relation": "",
+            "parent": null,
+            "condition": ""
+          }
+        ]
+      }
+    }
+  }
+}

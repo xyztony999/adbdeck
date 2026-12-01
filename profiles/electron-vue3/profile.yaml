@@ -1,0 +1,26 @@
+# 技术栈 Profile：Electron + Vue3 + AntD 桌面端工程栈
+# 契约：engine/02-profile-spec.md §2.3
+apiVersion: 1
+profile:
+  name: electron-vue3
+  type: techstack
+  title: Electron + Vue3 + AntD 桌面端工程栈（Electron 45 / Vue 3.5 / ant-design-vue 4.2 / Pinia 3 / Vue Router 4 / TypeScript 5.9 / electron-vite 5 / Vite 7）
+  depends: []
+
+stack:
+  layers: [frontend]
+  requires_env: [FRONTEND_ROOT]      # 桌面端代码根（相对仓根）；{stack.frontend_root} 槽位来源
+  build:
+    command: "npm run build:desktop && npm run test:desktop"  # 仓根脚本：electron-vite 构建，再跑 desktop / desktop-ui 测试项目
+    module_pattern: "{module}"       # 构建单元恒等映射：仓根脚本对整个桌面端 workspace 生效
+  codegen:
+    orchestrator_agent: agents/desktop-orchestrator.md         # 前端编排：PageSpec + IPC 契约 → 视图/组件/路由/IPC/主进程
+    frontend_agent: agents/desktop-orchestrator.md             # F1-F4 前端编排槽位（pipeline agent 消费）
+    specs: skills/desktop-specs/SKILL.md                       # 栈规约入口（IPC 契约模板、视图结构、主题）
+  validation:
+    rules: [rules/electron-vue3-rules.md]                      # Gate 2 等价规则集（CRITICAL/WARNING + 判定方法）
+
+assets:
+  rules: [rules/electron-vue3-rules.md]
+  skills: [skills/desktop-specs]
+  agents: [agents/desktop-orchestrator.md]

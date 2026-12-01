@@ -1,0 +1,52 @@
+{
+  "name": "adbdeck-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "adbdeck 桌面客户端（Electron + Vue3 + Ant Design Vue）",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && vue-tsc --noEmit -p tsconfig.web.json",
+    "start": "electron-vite preview",
+    "dist:win": "npm run build && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "@adbdeck/core": "*",
+    "@ant-design/icons-vue": "^7.0.1",
+    "ant-design-vue": "^4.2.6",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.0",
+    "vue-router": "^4.6.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^5.0.0",
+    "vite": "^7.0.0",
+    "vue-tsc": "^3.3.0"
+  },
+  "build": {
+    "appId": "dev.adbdeck.desktop",
+    "productName": "adbdeck",
+    "files": [
+      "out/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}

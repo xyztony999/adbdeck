@@ -1,0 +1,26 @@
+# 技术栈 Profile：Node.js MCP 服务工程栈（共享核心 + MCP stdio 服务）
+# 契约：engine/02-profile-spec.md §2.3
+apiVersion: 1
+profile:
+  name: node-mcp
+  type: techstack
+  title: Node.js MCP 服务工程栈（Node ≥22 / TypeScript 5.9 / CommonJS / @modelcontextprotocol/sdk 1.x / zod 4 / vitest 4）
+  depends: []
+
+stack:
+  layers: [backend]
+  requires_env: [BACKEND_ROOT]        # 后端代码根（相对仓根，含 core/ 与 mcp-server/ 两个 workspace 包）；{stack.code_root} 槽位来源
+  build:
+    command: "npm run build:server && npm run test:server"   # 仓根脚本：tsc 构建 core + mcp-server，再跑 server 测试项目
+    module_pattern: "{module}"         # 构建单元恒等映射：仓根脚本对整个后端 workspace 生效
+  codegen:
+    orchestrator_agent: agents/mcp-orchestrator.md            # 后端编排：D3 契约 → 共享核心 + MCP 工具 + 测试
+    specs: skills/mcp-specs/SKILL.md                           # 栈规约入口
+    api_spec: skills/mcp-specs/SKILL.md                       # D3 引用 {stack.api_spec}：核心 API / MCP 工具 / 同步通道事件三类契约模板
+  validation:
+    rules: [rules/node-mcp-rules.md]                          # Gate 2 等价规则集（CRITICAL/WARNING + 判定方法）
+
+assets:
+  rules: [rules/node-mcp-rules.md]
+  skills: [skills/mcp-specs]
+  agents: [agents/mcp-orchestrator.md]

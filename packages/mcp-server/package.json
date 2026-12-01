@@ -1,0 +1,28 @@
+{
+  "name": "@adbdeck/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "adbdeck MCP 服务：把 adb 能力以 MCP 工具暴露给 ZCode / Cursor / Codex，并在桌面客户端在线时同步显示",
+  "bin": {
+    "adbdeck-mcp": "dist/bin/mcp.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/bin/mcp.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@adbdeck/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.0",
+    "zod": "^4.6.0"
+  }
+}
