@@ -2,7 +2,7 @@
 import type { AppScope } from '../../../shared/types';
 import { invoke } from './client';
 
-export const listApps = (args: { serial: string; scope?: AppScope; keyword?: string; force?: boolean }) => invoke('ipc:apps.list', args);
+export const listApps = (args: { serial: string; scope?: AppScope; keyword?: string }) => invoke('ipc:apps.list', args);
 export const installApps = (serial: string, apkPaths: string[], replace?: boolean) =>
   invoke('ipc:apps.install', replace === undefined ? { serial, apkPaths } : { serial, apkPaths, replace });
 export const uninstallApp = (serial: string, pkg: string) => invoke('ipc:apps.uninstall', { serial, pkg });

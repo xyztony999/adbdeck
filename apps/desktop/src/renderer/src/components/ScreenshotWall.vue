@@ -37,7 +37,7 @@ const sourceColor = (code: string): string => activitySource.find((s) => s.code 
   border-radius: 4px;
   overflow: hidden;
   cursor: pointer;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
 }
 .wall__item:hover {
   border-color: var(--adb-primary);
@@ -47,7 +47,7 @@ const sourceColor = (code: string): string => activitySource.find((s) => s.code 
   width: 100%;
   aspect-ratio: 9 / 16;
   object-fit: contain;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
 }
 .wall__img--empty {
   display: flex;

@@ -12,6 +12,10 @@
   --adb-error: #dc4446;
   --adb-warning: #d89614;
   --adb-purple: #642ab5;
+  /* 浅紫：暗色主题下的紫色文字与来源标记 */
+  --adb-purple-soft: #b37feb;
+  /* 更深的底色：终端、截图画布、图片查看器的衬底 */
+  --adb-bg-deep: #0d0d0d;
   --adb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   --adb-sidebar-width: 280px;
   --adb-bar-height: 44px;

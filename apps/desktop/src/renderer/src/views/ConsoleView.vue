@@ -224,7 +224,7 @@ const sourceColor = computed(() => activitySource.find((s) => s.code === shot.va
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
   border-radius: 4px;
 }
@@ -236,7 +236,7 @@ const sourceColor = computed(() => activitySource.find((s) => s.code === shot.va
   flex-wrap: wrap;
 }
 .mcp-hint {
-  color: #b37feb;
+  color: var(--adb-purple-soft);
 }
 .console__side {
   width: 360px;

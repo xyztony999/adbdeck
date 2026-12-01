@@ -33,7 +33,7 @@ const emit = defineEmits<{ close: []; save: [shot: ShotItem]; remove: [shot: Sho
   max-height: 70vh;
   margin: 0 auto;
   object-fit: contain;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
 }
 .viewer__img--empty {
   display: flex;

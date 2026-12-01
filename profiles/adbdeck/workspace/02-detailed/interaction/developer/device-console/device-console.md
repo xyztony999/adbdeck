@@ -128,7 +128,7 @@
 | input.swipe | 滑动 | `ipc:input.swipe` | serial: string; fromX / fromY / toX / toY: integer; durationMs?: integer | `InputEvent` | 截图画布拖拽 |
 | input.text | 输入文字 | `ipc:input.text` | serial: string; text: string | `InputEvent` | 输入面板「发送」 |
 | input.key | 按键 | `ipc:input.key` | serial: string; key: string | `InputEvent` | 输入面板按键按钮 / 按键选择 |
-| apps.list | 应用列表 | `ipc:apps.list` | serial: string; scope?: app_scope code; keyword?: string; force?: boolean | `AppListResult` | 应用页加载、范围切换、搜索、「刷新」 |
+| apps.list | 应用列表 | `ipc:apps.list` | serial: string; scope?: app_scope code; keyword?: string | `AppListResult` | 应用页加载、范围切换、搜索、「刷新」 |
 | apps.install | 安装应用 | `ipc:apps.install` | serial: string; apkPaths: string[]; replace?: boolean | `AppOpResult[]` | 应用页「安装应用」确认后 |
 | apps.uninstall | 卸载应用 | `ipc:apps.uninstall` | serial: string; pkg: string | `AppOpResult` | 应用页行操作「卸载」确认后 |
 | apps.start | 启动应用 | `ipc:apps.start` | serial: string; pkg: string; component?: string | `AppOpResult` | 应用页行操作「启动」；无入口时在弹窗指定组件后再调 |
@@ -383,7 +383,7 @@
 | 路由 / 视图 | `/apps` → `views/AppsView.vue` |
 | 页面类型 | config |
 | 查询条件 | 范围（Radio.Group：第三方 third_party / 全部 all，默认第三方）；关键字（Input，300 ms 防抖，按包名子串，传 keyword 并在客户端再过滤） |
-| 工具栏 | 安装应用、刷新（force=true） |
+| 工具栏 | 安装应用、刷新（每次向设备实读，无缓存） |
 | 空态 | 「设备上没有应用」或「没有匹配的应用」 |
 
 **区块 A：应用列表（虚拟滚动表格）**
@@ -399,7 +399,7 @@
 
 | 操作 | 按钮 | Action | 前置 / 禁用 | 进行中 | 成功 | 失败 |
 |------|------|--------|------------|--------|------|------|
-| 加载 / 切换范围 / 搜索 | — | apps.list `{ serial, scope, keyword, force? }` | state=device | 表格加载态 | 列表更新 | APP_LIST_TIMEOUT →「读取应用列表超时，稍后重试或缩小范围」 |
+| 加载 / 切换范围 / 搜索 / 刷新 | — | apps.list `{ serial, scope, keyword }` | state=device | 表格加载态 | 列表更新 | APP_LIST_TIMEOUT →「读取应用列表超时，稍后重试或缩小范围」 |
 | 安装应用 | 安装应用 → `dialog.openFile`（multiple，filters [{ name: 'Android 安装包', extensions: ['apk'] }]）→ 确认框 | apps.install `{ serial, apkPaths, replace }` | 已选文件 | 确认框内列表逐个显示「安装中 <文件>（已用时 N 秒）」 | 「已安装 N 个应用」；自动刷新列表 | APP_INSTALL_LOCAL_NOT_FOUND →「找不到安装包：<path>」；APP_INSTALL_FAILED → 按 details.reason：「签名与已安装版本不一致，先卸载旧版」/「设备存储不足」/「安装包版本低于已安装版本」/ 其他显示 reason；APP_INSTALL_TIMEOUT →「安装超时，设备可能仍在安装，稍后刷新查看」 |
 | 启动 | 启动 | apps.start `{ serial, pkg }` | state=device | 行按钮转圈 | 「已启动 <name>」 | APP_START_NOT_FOUND →「应用未安装，刷新列表」；APP_START_NO_LAUNCHER → 弹窗「该应用没有入口界面。输入组件名（pkg/activity）启动」→ 确定后 apps.start `{ serial, pkg, component }`；APP_START_FAILED →「启动失败：<message>」 |
 | 停止 | 停止 | apps.stop | state=device | 转圈 | 「已停止」 | 设备通用错误 |
@@ -619,7 +619,7 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | 查询条件 | 无 |
 | 空态 | 不适用：始终显示当前设置与环境结果 |
 | 加载 | 进入页面：settings.get、env.detect、hub.status、app.info 并行 |
-| 失败处理 | settings.get 失败 → CFG_STORE_CORRUPT 以 warning 提示「配置文件损坏，已备份并重置为默认值」；settings.update 失败 → CFG_WRITE_FAILED「已切换，但未能保存设置」；其余见各卡片操作列 |
+| 失败处理 | settings.get 失败 → CFG_STORE_CORRUPT 以 warning 提示「配置文件损坏，已备份并重置为默认值」；settings.update 失败 → CFG_WRITE_FAILED「未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试」（通用写盘失败文案，所有写盘场景共用；切换当前设备时若仅记忆值写盘失败，提示「已切换到该设备，但未能记住这次选择（配置文件写入失败），下次启动需要重新选择」）；其余见各卡片操作列 |
 
 **区块 A：调试环境**
 
@@ -739,7 +739,8 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | CMD_QUEUE_FULL | 该设备排队命令已满（32 条），等运行中的结束 |
 | LOG_START_FAILED / LOG_ARG_INVALID | 见 4.7 |
 | CFG_STORE_CORRUPT（warning） | 配置文件损坏，已备份并重置为默认值 |
-| CFG_WRITE_FAILED | 已切换，但未能保存设置 |
+| CFG_WRITE_FAILED | 未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试 |
+| CFG_WRITE_FAILED（切换当前设备，warning） | 已切换到该设备，但未能记住这次选择（配置文件写入失败），下次启动需要重新选择 |
 | CFG_PROFILE_ALIAS_DUPLICATE | 别名已存在，请换一个 |
 | CFG_PROFILE_VALIDATE_FAILED | 主机或端口格式不正确 |
 | CFG_PROFILE_NOT_FOUND / CFG_PAIRING_NOT_FOUND | 记录已不存在，列表已刷新 |
@@ -830,3 +831,4 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | 版本 | 日期 | 变更类型 | 变更内容 |
 |------|------|---------|---------|
 | v1.0 | 2026-12-01 | initial | 首次生成：10 个视图（侧栏 + 一屏一视图）PageSpec；Action 47 个（与 IPC 请求通道一一对应）+ 事件订阅 8 个；字典 Key 18 个；路由 12 条；交互确认默认 7 项 + 栈规约默认 3 项；待复核 11 项、契约缺口 2 项 |
+| v1.1 | 2026-12-01 | interface_changed / copy_changed | /fix（Gate 2 W-02 / W-08）：apps.list Action 去掉已移除的 `force` 字段，刷新按钮语义改为「每次向设备实读」；CFG_WRITE_FAILED 文案中性化，切换当前设备场景改用专属提示「已切换到该设备，但未能记住这次选择…」（6.4 错误码文案表 + 设置页失败处理） |

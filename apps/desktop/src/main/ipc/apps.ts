@@ -5,7 +5,7 @@ import { argInvalid } from '../errors';
 import { entry } from './types';
 import type { HandlerEntry, HandlerFn, IpcDeps } from './types';
 import { guard } from './util';
-import { asRecord, needBool, needString, needStringArray, optBool, optString } from './validate';
+import { asRecord, needBool, needString, needStringArray, optString } from './validate';
 
 export function createAppsHandlers(deps: IpcDeps): HandlerEntry[] {
   const list: HandlerFn<'ipc:apps.list'> = (payload) =>
@@ -15,9 +15,8 @@ export function createAppsHandlers(deps: IpcDeps): HandlerEntry[] {
       const scope = optString(p, 'scope');
       if (scope !== undefined && !isOneOf(APP_SCOPES, scope)) throw argInvalid('scope', '范围只允许 third_party / all');
       const keyword = optString(p, 'keyword');
-      const force = optBool(p, 'force');
-      // force（忽略 30 s 复用）透传核心；核心契约未声明该参数，桌面端不自行缓存（P-03）
-      return ok(await deps.core.current.apps.list({ serial, ...(scope ? { scope } : {}), ...(keyword ? { keyword } : {}), ...(force !== undefined ? { force } : {}) }));
+      // 没有缓存、没有 force：应用列表每次都向设备实读（P-03 adb 为事实源；旧的 force 参数核心侧从未实现，已移除）
+      return ok(await deps.core.current.apps.list({ serial, ...(scope ? { scope } : {}), ...(keyword ? { keyword } : {}) }));
     });
 
   const install: HandlerFn<'ipc:apps.install'> = (payload) =>

@@ -1,0 +1,5 @@
+# 统一换行：仓库内与工作区一律 LF（Electron / Node 项目；避免 core.autocrlf 带来的混合换行与告警）
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

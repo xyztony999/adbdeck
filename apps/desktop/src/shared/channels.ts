@@ -156,7 +156,7 @@ export interface IpcRequestMap {
   'ipc:input.swipe': { serial: string; fromX: number; fromY: number; toX: number; toY: number; durationMs?: number };
   'ipc:input.text': { serial: string; text: string };
   'ipc:input.key': { serial: string; key: string };
-  'ipc:apps.list': { serial: string; scope?: AppScope; keyword?: string; force?: boolean };
+  'ipc:apps.list': { serial: string; scope?: AppScope; keyword?: string };
   'ipc:apps.install': { serial: string; apkPaths: string[]; replace?: boolean };
   'ipc:apps.uninstall': { serial: string; pkg: string };
   'ipc:apps.start': { serial: string; pkg: string; component?: string };

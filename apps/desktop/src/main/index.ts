@@ -4,11 +4,10 @@ import { BrowserWindow, app, clipboard, dialog, ipcMain } from 'electron';
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fail } from '../shared/result';
-import type { Platform } from '../shared/types';
 import { createIpcHandlers } from './ipc';
 import type { Broadcast, HostPort, IpcDeps } from './ipc';
-import { MCP_SERVER_NAME, resolveConfigDir, resolveMcpBinPath } from './mcp-paths';
-import { coreVersion, createAdbCore } from './core-bridge';
+import { MCP_SERVER_NAME, resolveMcpBinPath } from './mcp-paths';
+import { configDir as coreConfigDir, coreVersion, createAdbCore, platformName } from './core-bridge';
 import { ActivityBus, connectActivityBroadcast } from './services/activity-bus';
 import { ConfigStore } from './services/config-store';
 import { CoreManager } from './services/core-manager';
@@ -47,7 +46,8 @@ function createWindow(): BrowserWindow {
 app.whenReady().then(() => {
   let mainWindow: BrowserWindow | null = null;
 
-  const configDir = resolveConfigDir(app.getPath('appData'));
+  // 配置目录经核心平台抽象层解析，与 MCP 服务读取 hub.json / settings.json 的位置一致（W-09）
+  const configDir = coreConfigDir();
   const homeDir = app.getPath('home');
 
   // 广播：主进程 → 全部窗口（实时数据经广播驱动，渲染层订阅而非轮询）
@@ -110,7 +110,7 @@ app.whenReady().then(() => {
       coreVersion: coreVersion(),
       nodeVersion: process.versions.node ?? '',
       electron: process.versions.electron ?? '',
-      platform: process.platform as Platform,
+      platform: platformName(),
     }),
     rebuildCore: (adbPath) => coreManager.rebuild(adbPath),
     isRegularFile: async (path) => {
@@ -176,5 +176,6 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // macOS 约定：关完全部窗口不退出应用；平台值经核心取（MW-03）
+  if (platformName() !== 'darwin') app.quit();
 });

@@ -518,7 +518,7 @@
 
 | # | 能力（AA 编码） | core | MCP 工具 | 角色 | 活动事件 |
 |---|----------------|------|---------|------|---------|
-| 1 | 环境检测（D-01-01） | `core.env.detect` | —（MCP 启动时经核心探测） | 开发者 | — |
+| 1 | 环境检测（D-01-01） | `core.env.detect` | —（MCP 启动时经核心探测；客户端已配置 adbPath 时优先用它） | 开发者 | — |
 | 2 | 设备列表（C-01-01） | `core.devices.list` | `device_list_devices` | 两者 | — |
 | 3 | 设备状态跟踪（C-01-02） | `core.devices.track` | — | 开发者 | — |
 | 4 | 设备详情（C-01-04） | `core.devices.detail` | `device_get_props` | 两者 | — |
@@ -572,7 +572,7 @@
 |------|------|------|------|
 | runner | `Runner` | 否 | 默认真实执行器（spawn）；测试注入 fake |
 | source | `activity_source` code | 是 | 本进程身份：client（桌面端）/ mcp（MCP 服务） |
-| adbPath | string | 否 | 覆盖探测到的 adb 路径 |
+| adbPath | string | 否 | 覆盖探测到的 adb 路径。两端口径一致（PRD 4.1.1）：桌面端传客户端设置里的 adbPath；MCP 服务启动时经核心平台抽象层的 `readClientAdbPath()` 读同一份 settings.json，读到且文件存在才传，否则不传、走自动探测 |
 | events | `{ on(handler) }` 事件汇 | 否 | 默认进程内事件汇 |
 | now | `() => number` | 否 | 时钟注入（测试） |
 
@@ -1071,7 +1071,7 @@
 
 | 当前域 | 关联域 | 调用 | 方向 |
 |--------|-------|------|------|
-| 设备控制台 | 客户端配置 | 读取 adbPath（经核心平台抽象解析路径；桌面端把 adbPath 传入 `core.instance.create`） | 配置 → 核心 |
+| 设备控制台 | 客户端配置 | 读取 adbPath（配置目录与 settings.json 路径经核心平台抽象层解析，桌面端与 MCP 服务用同一组函数；两端都把读到的 adbPath 传入 `core.instance.create`） | 配置 → 核心 |
 | 设备控制台 | 客户端配置 | 配对成功后保存配对记录、连接成功后更新档案 lastConnectedAt（仅桌面端） | 核心 → 配置（经调用方） |
 | 设备控制台 | 活动追溯 | `core.events.emit` | 核心 → 事件 |
 
@@ -1105,6 +1105,7 @@
 | v1.0 | 2026-12-01 | enum_added / enum_value_added | 3.4.1 | 枚举池新增 device_transport、device_change_kind、input_type、app_scope、app_action、connection_action、adb_source、transfer_status、logcat_end_reason；公共枚举新增 config_format、output_stream、hub_close_code |
 | v1.0 | 2026-12-01 | rule_added | 2.2 / 3.4.2 | 跨聚合根不变量 INV-01 ~ INV-07；错误码总表 |
 | v1.0 | 2026-12-01 | event_added | 4.1.2 / 4.4.4 / 4.5 | 活动事件 6 类与通道帧 |
+| v1.1 | 2026-12-01 | rule_changed | 4.4.1 #1 / 4.4.2 core.instance.create / 4 关联域调用表 | /fix（Gate 2 W-03 / W-09）：MCP 服务启动时读取客户端设置的 adbPath（核心平台抽象层新增 `readClientAdbPath()`），与桌面端同一口径；配置目录解析统一到核心平台抽象层 |
 
 ### 6.2 变更类型词汇表
 

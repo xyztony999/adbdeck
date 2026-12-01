@@ -244,7 +244,7 @@ const formatTimeShort = (iso: string | null): string => (iso ? iso.replace('T', 
   margin-bottom: 12px;
 }
 .frag {
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   padding: 12px;
   border: 1px solid var(--adb-border);
   white-space: pre-wrap;

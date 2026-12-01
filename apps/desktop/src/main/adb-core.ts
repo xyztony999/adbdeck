@@ -58,7 +58,7 @@ export interface AdbCore {
     key(args: { serial: string; key: string }): Promise<InputEvent>;
   };
   apps: {
-    list(args: { serial: string; scope?: AppScope; keyword?: string; force?: boolean }): Promise<AppListResult>;
+    list(args: { serial: string; scope?: AppScope; keyword?: string }): Promise<AppListResult>;
     install(args: { serial: string; apk: string; replace?: boolean }): Promise<AppOpResult>;
     uninstall(args: { serial: string; pkg: string }): Promise<AppOpResult>;
     start(args: { serial: string; pkg: string; component?: string }): Promise<AppOpResult>;

@@ -147,7 +147,7 @@ const levelColor = (code: string): string => logLevel.find((l) => l.code === cod
 .logs__body {
   flex: 1;
   min-height: 0;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
   border-radius: 4px;
 }
@@ -162,7 +162,7 @@ const levelColor = (code: string): string => logLevel.find((l) => l.code === cod
   align-items: center;
   height: 22px;
   padding: 0 10px;
-  border-bottom: 1px solid #1a1a1a;
+  border-bottom: 1px solid var(--adb-bg-container);
 }
 .lrow:hover {
   background: var(--adb-bg-hover);

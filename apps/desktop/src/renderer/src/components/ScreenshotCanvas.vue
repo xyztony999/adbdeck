@@ -148,7 +148,7 @@ const trailStyle = computed(() => {
         @mouseleave="onLeave"
       />
       <svg v-if="drag" class="canvas__trail" :width="rendered.width" :height="rendered.height">
-        <path :d="trailStyle" stroke="#1677ff" stroke-width="2" fill="none" />
+        <path :d="trailStyle" stroke-width="2" fill="none" :style="{ stroke: 'var(--adb-primary)' }" />
       </svg>
       <span v-if="markStyle.left" class="canvas__mark" :style="markStyle" />
       <span v-if="hover && !drag" class="canvas__hover mono" :style="{ left: `${(hover.x / width) * rendered.width + 8}px`, top: `${(hover.y / height) * rendered.height + 8}px` }">
@@ -168,7 +168,7 @@ const trailStyle = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
   border-radius: 4px;
   overflow: hidden;

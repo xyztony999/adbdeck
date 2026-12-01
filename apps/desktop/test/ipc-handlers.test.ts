@@ -348,10 +348,10 @@ describe('IPC · 截图与输入', () => {
 });
 
 describe('IPC · 应用', () => {
-  it('list 透传 scope / keyword / force；install 顺序执行，第一个失败即 reject', async () => {
+  it('list 透传 scope / keyword，多余字段（已移除的 force）被忽略；install 顺序执行，第一个失败即 reject', async () => {
     const { call, core } = setup();
     await call('ipc:apps.list', { serial: 'ABC', scope: 'all', keyword: 'ca', force: true });
-    expect(core.apps.list).toHaveBeenCalledWith({ serial: 'ABC', scope: 'all', keyword: 'ca', force: true });
+    expect(core.apps.list).toHaveBeenCalledWith({ serial: 'ABC', scope: 'all', keyword: 'ca' });
     await call('ipc:apps.list', { serial: 'ABC' });
     expect(core.apps.list).toHaveBeenLastCalledWith({ serial: 'ABC' });
     expect(await call('ipc:apps.list', { serial: 'ABC', scope: 'system' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID' } });

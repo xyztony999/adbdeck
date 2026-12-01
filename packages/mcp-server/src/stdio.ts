@@ -3,7 +3,7 @@
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { createCore, type Core } from '@adbdeck/core';
+import { createCore, readClientAdbPath, type Core } from '@adbdeck/core';
 import { createHubClient } from './hub/client';
 import { createStderrLogger, type Logger } from './log';
 import { createMcpServer, type McpServerBundle } from './server';
@@ -15,6 +15,8 @@ export interface StdioRunOptions {
   exit?: (code: number) => void;
   /** 是否在启动时经核心探测 adb（默认 true；结果只写 stderr，不阻塞就绪） */
   probeEnv?: boolean;
+  /** 测试注入：客户端设置里的 adbPath 读取（默认读取用户目录 settings.json）；返回 null 表示走自动探测 */
+  clientAdbPath?: () => string | null;
 }
 
 export interface StdioRun {
@@ -23,11 +25,21 @@ export interface StdioRun {
   shutdown(code?: number): Promise<void>;
 }
 
-/** 启动 MCP 服务（stdio）：创建核心实例（source=mcp）→ 组装工具 → 连接传输；登记 stdin 结束 / 信号 → 清理退出 */
+/**
+ * 启动 MCP 服务（stdio）：解析 adb 路径（客户端已配置的 adbPath 优先，否则自动探测——与桌面端同一口径，PRD 4.1.1）
+ * → 创建核心实例（source=mcp）→ 组装工具 → 连接传输；登记 stdin 结束 / 信号 → 清理退出
+ */
 export async function runStdio(options: StdioRunOptions = {}): Promise<StdioRun> {
   const log = options.logger ?? createStderrLogger();
   const exit = options.exit ?? ((code: number) => process.exit(code));
-  const core = createCore({ source: 'mcp', log: { error: (m) => log.error(`core: ${m}`), warn: (m) => log.warn(`core: ${m}`) } });
+  // 读不到客户端设置（未安装客户端 / 未配置 / 文件损坏）一律回退自动探测，不阻塞启动（MC-04 / P-02）
+  const adbPath = (options.clientAdbPath ?? readClientAdbPath)();
+  if (adbPath) log.info(`adb path from client settings: ${adbPath}`);
+  const core = createCore({
+    source: 'mcp',
+    ...(adbPath ? { adbPath } : {}),
+    log: { error: (m) => log.error(`core: ${m}`), warn: (m) => log.warn(`core: ${m}`) },
+  });
   const hub = createHubClient({ log });
   const bundle = createMcpServer({ core, hub, log });
   const transport = options.transport ?? new StdioServerTransport();

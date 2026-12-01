@@ -1,10 +1,11 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   adbExecutableName,
+  clientSettingsFile,
   configDir,
   findOnPath,
   hubDiscoveryFile,
@@ -13,6 +14,7 @@ import {
   isWritableDirectory,
   listAdbCandidates,
   normalizeNewlines,
+  readClientAdbPath,
 } from '../src';
 
 // P-07 / MW-03：平台差异只在核心平台抽象层。本测试注入 env / home / platform，不改 process 全局。
@@ -40,6 +42,47 @@ describe('platform：文本与路径', () => {
   it('绝对路径判定走 path 模块', () => {
     expect(isAbsolutePath('/sdcard')).toBe(true);
     expect(isAbsolutePath('relative/x')).toBe(false);
+  });
+});
+
+// PRD 4.1.1：客户端已配置的 adbPath 优先于自动探测——MCP 服务启动时经本函数读取桌面端写入的 settings.json（W-03）。
+// 用临时 APPDATA 模拟客户端配置目录，不触碰真实用户目录。
+describe('platform：读取客户端设置里的 adbPath', () => {
+  const appData = mkdtempSync(join(tmpdir(), 'adbdeck-client-settings-'));
+  const env = { APPDATA: appData } as NodeJS.ProcessEnv;
+  const settingsFile = clientSettingsFile(env, '/home/u', 'win32');
+
+  it('settings.json 与 hub.json 同在配置目录下', () => {
+    expect(settingsFile).toBe(join(appData, 'adbdeck', 'settings.json'));
+    expect(settingsFile).toBe(join(configDir(env, '/home/u', 'win32'), 'settings.json'));
+  });
+
+  it('客户端未写设置文件 → null（回退自动探测）', () => {
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+  });
+
+  it('已配置且 adbPath 指向存在的常规文件 → 返回该路径', () => {
+    mkdirSync(join(appData, 'adbdeck'), { recursive: true });
+    writeFileSync(settingsFile, JSON.stringify({ adbPath: process.execPath, locale: 'zh-CN' }), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBe(process.execPath);
+  });
+
+  it('adbPath 为 null / 空串 / 相对路径 / 文件不存在 → null', () => {
+    writeFileSync(settingsFile, JSON.stringify({ adbPath: null }), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+    writeFileSync(settingsFile, JSON.stringify({ adbPath: '' }), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+    writeFileSync(settingsFile, JSON.stringify({ adbPath: 'adb.exe' }), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+    writeFileSync(settingsFile, JSON.stringify({ adbPath: join(appData, 'missing-adb.exe') }), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+  });
+
+  it('文件损坏或不是对象 → null，不抛出（MCP 启动不依赖桌面端，P-02）', () => {
+    writeFileSync(settingsFile, '{ not json', 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
+    writeFileSync(settingsFile, JSON.stringify(['adbPath']), 'utf8');
+    expect(readClientAdbPath(env, '/home/u', 'win32')).toBeNull();
   });
 });
 

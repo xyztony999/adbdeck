@@ -30,12 +30,12 @@ const filtered = computed(() => {
   return k ? items.value.filter((a) => a.package.toLowerCase().includes(k)) : items.value;
 });
 
-async function load(force = false): Promise<void> {
+async function load(): Promise<void> {
   if (!serial.value || !ready.value) return;
   loading.value = true;
   listError.value = null;
   try {
-    const r = await listApps({ serial: serial.value, scope: scope.value, ...(sentKeyword.value ? { keyword: sentKeyword.value } : {}), ...(force ? { force: true } : {}) });
+    const r = await listApps({ serial: serial.value, scope: scope.value, ...(sentKeyword.value ? { keyword: sentKeyword.value } : {}) });
     if (r.ok) {
       items.value = r.data.items;
       partial.value = r.data.partial;
@@ -108,7 +108,7 @@ async function doInstall(): Promise<void> {
     if (failed) void message.error(failed.message ?? '');
     if (okCount > 0) void message.success(t.apps.installedN(okCount));
     installOpen.value = false;
-    await load(true);
+    await load();
   } finally {
     clearInterval(elapsedTimer);
     installing.value = false;
@@ -199,7 +199,7 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
           <a-radio-button value="all">{{ t.apps.scopeAll }}</a-radio-button>
         </a-radio-group>
         <a-input v-model:value="keyword" :placeholder="t.apps.search" allow-clear style="width: 240px" :disabled="!ready" data-testid="apps-keyword" />
-        <a-button :loading="loading" :disabled="!ready" @click="load(true)">{{ t.apps.refresh }}</a-button>
+        <a-button :loading="loading" :disabled="!ready" @click="load()">{{ t.apps.refresh }}</a-button>
         <a-button type="primary" :disabled="!ready" data-testid="apps-install" @click="chooseApks">{{ t.apps.install }}</a-button>
       </div>
     </header>
@@ -208,7 +208,7 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
     <a-alert v-if="partial" type="warning" show-icon class="banner" data-testid="apps-partial">
       <template #message>
         <span>{{ t.apps.partial }}</span>
-        <a-button type="link" size="small" @click="load(true)">{{ t.apps.refresh }}</a-button>
+        <a-button type="link" size="small" @click="load()">{{ t.apps.refresh }}</a-button>
       </template>
     </a-alert>
 

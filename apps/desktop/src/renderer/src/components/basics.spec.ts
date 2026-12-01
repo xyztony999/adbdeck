@@ -5,7 +5,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import DeviceGate from '@/components/DeviceGate.vue';
 import { deviceState, logLevel } from '@/constants/dict';
 import { screenPoint, fittedSize, clampSwipeDuration, formatBytes, formatDuration, formatTime, suggestedShotName, parseHostPort } from '@/utils/format';
-import { errorText } from '@/locales/zh-CN';
+import { errorText, switchedButNotSaved } from '@/locales/zh-CN';
 import type { Device } from '../../../shared/types';
 
 const device = (state: Device['state']): Device => ({ serial: 'ABC', state, transport: 'usb', connectionMode: 'usb', model: 'Pixel', product: 'akita' });
@@ -100,7 +100,10 @@ describe('错误码 → 文案（PageSpec 6.3）', () => {
     expect(errorText({ code: 'APP_INSTALL_FAILED', message: 'x', details: { reason: 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' } })).toBe('签名与已安装版本不一致，先卸载旧版');
     expect(errorText({ code: 'APP_INSTALL_FAILED', message: 'x', details: { reason: 'INSTALL_FAILED_INSUFFICIENT_STORAGE' } })).toBe('设备存储不足');
     expect(errorText({ code: 'SYS_ARG_INVALID', message: 'x', details: { field: 'port', message: '端口须为 1–65535' } })).toBe('端口须为 1–65535');
-    expect(errorText({ code: 'CFG_WRITE_FAILED', message: 'x' })).toBe('已切换，但未能保存设置');
+    expect(errorText({ code: 'CFG_WRITE_FAILED', message: 'x' })).toBe('未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试');
+    // 切换当前设备场景的专属提示：通用写盘失败文案不再写死「已切换」（Gate 2 W-02）
+    expect(switchedButNotSaved).toContain('已切换到该设备');
+    expect(switchedButNotSaved).toContain('未能记住');
     expect(errorText({ code: 'WHATEVER_NEW', message: '原始信息' })).toBe('操作失败：原始信息（WHATEVER_NEW）');
   });
 });

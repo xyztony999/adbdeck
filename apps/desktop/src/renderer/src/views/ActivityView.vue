@@ -247,7 +247,7 @@ const deviceOptions = computed(() => [{ value: 'all', label: t.activity.allDevic
 .out {
   white-space: pre-wrap;
   word-break: break-all;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   padding: 8px;
   max-height: 260px;
   overflow: auto;

@@ -48,6 +48,37 @@ export function hubDiscoveryFile(
   return path.join(configDir(env, home, platform), 'hub.json');
 }
 
+/** 桌面客户端设置文件 settings.json 的路径（桌面端写入；MCP 服务启动时读取 adbPath） */
+export function clientSettingsFile(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return path.join(configDir(env, home, platform), 'settings.json');
+}
+
+/**
+ * 读取桌面客户端设置里的 adbPath（PRD 4.1.1：已配置的 adbPath 优先于自动探测；桌面端与 MCP 服务口径一致）。
+ * 文件不存在 / 不可解析 / 未配置 / 不是存在的常规文件 → null，调用方回退自动探测；
+ * 任何异常都不抛出——MCP 服务的启动不依赖桌面端（P-02）。
+ */
+export function readClientAdbPath(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(clientSettingsFile(env, home, platform), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const adbPath = (raw as { adbPath?: unknown }).adbPath;
+  if (typeof adbPath !== 'string' || adbPath.length === 0) return null;
+  return isAbsolutePath(adbPath) && isRegularFile(adbPath) ? adbPath : null;
+}
+
 export function isAbsolutePath(p: string): boolean {
   return path.isAbsolute(p);
 }

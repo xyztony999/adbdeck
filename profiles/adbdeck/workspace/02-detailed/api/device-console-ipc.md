@@ -577,7 +577,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 ##### ipc:apps.list
 - **用途**：应用列表（选择服务池 `app.select`）。
 - **方向**：renderer → main（invoke）
-- **请求载荷**：serial: string；scope?: `app_scope` code；keyword?: string；force?: boolean（忽略 30 s 复用）。
+- **请求载荷**：serial: string；scope?: `app_scope` code；keyword?: string。（v1.1 移除 `force?: boolean`：应用列表每次向设备实读、无缓存，该参数核心侧从未实现；多余字段被忽略）
 - **响应**：`data: AppListResult`。
 - **副作用**：`core.apps.list`；不广播。
 - **错误**：APP_LIST_TIMEOUT；设备通用错误。
@@ -816,6 +816,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | v1.0 | 2026-12-01 | interface_added | 4.4.2 / 4.4.3 / 5.1 | 请求通道 47、广播通道 8 |
 | v1.0 | 2026-12-01 | rule_added | 2.2 / 3.4 | 不变量 INV-08 ~ INV-12；持久化布局；TOML 子集；通道服务端规则 |
 | v1.0 | 2026-12-01 | event_added | 4.4.3 | 广播事件 8 类 |
+| v1.1 | 2026-12-01 | field_removed / rule_changed | 4.4.2 ipc:apps.list / 3.4.3 | /fix（Gate 2 W-08 / W-09）：移除 `ipc:apps.list` 的 `force` 字段；用户配置目录改由核心平台抽象层 `configDir()` 统一解析（桌面端不再自算，与 MCP 服务读 hub.json / settings.json 同源） |
 
 ### 6.2 变更类型词汇表
 

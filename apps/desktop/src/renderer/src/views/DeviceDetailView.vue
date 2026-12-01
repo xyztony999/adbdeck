@@ -11,7 +11,7 @@ import PairingsCard from '@/components/PairingsCard.vue';
 import ProfilesCard from '@/components/ProfilesCard.vue';
 import VirtualList from '@/components/VirtualList.vue';
 import { connectionMode, deviceState, deviceTransport } from '@/constants/dict';
-import { errorText, t } from '@/locales/zh-CN';
+import { errorText, switchedButNotSaved, t } from '@/locales/zh-CN';
 import { useDevicesStore } from '@/stores/devices';
 import { useProfilesStore } from '@/stores/profiles';
 import { useWizardStore } from '@/stores/wizard';
@@ -66,7 +66,7 @@ const res = computed(() => (summary.value?.resolution ? `${summary.value.resolut
 async function setAsCurrent(): Promise<void> {
   const r = await devices.select(serial.value);
   if (r.ok) void message.success(`${t.devices.setAsCurrent}`);
-  else if (r.error.code === 'CFG_WRITE_FAILED') void message.warning(errorText(r.error));
+  else if (r.error.code === 'CFG_WRITE_FAILED') void message.warning(switchedButNotSaved);
   else void message.error(errorText(r.error));
 }
 

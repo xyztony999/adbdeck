@@ -75,7 +75,8 @@ describe('useActivityStore · 活动流水与截图墙（EC-06）', () => {
     store.clearEvents();
     expect(store.events).toHaveLength(0);
     expect(store.shots).toHaveLength(200);
-  });
+    // 2 000+ 次事件写入在覆盖率插桩下会超过默认 5 s（Gate 2 W-04），单独放宽；正常运行远低于此
+  }, 30_000);
 });
 
 describe('useDevicesStore · 设备镜像与当前设备', () => {

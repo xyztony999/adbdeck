@@ -29,7 +29,7 @@ import { useDevicesStore } from '@/stores/devices';
 import { useEnvStore } from '@/stores/env';
 import { useWizardStore } from '@/stores/wizard';
 import { parseHostPort } from '@/utils/format';
-import { errorText } from '@/locales/zh-CN';
+import { errorText, switchedButNotSaved } from '@/locales/zh-CN';
 
 const route = useRoute();
 const router = useRouter();
@@ -57,7 +57,7 @@ const unreadBadge = computed(() => (activity.unread > 0 ? (activity.unread > 99 
 async function onSelect(d: Device): Promise<void> {
   if (d.serial === devices.currentSerial) return;
   const r = await devices.select(d.serial);
-  if (!r.ok && r.error.code === 'CFG_WRITE_FAILED') void message.warning(errorText(r.error));
+  if (!r.ok && r.error.code === 'CFG_WRITE_FAILED') void message.warning(switchedButNotSaved);
 }
 
 async function onMenu(key: string | number, d: Device): Promise<void> {
@@ -244,7 +244,7 @@ async function onMenu(key: string | number, d: Device): Promise<void> {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #b37feb;
+  background: var(--adb-purple-soft);
   flex: 0 0 8px;
 }
 .dev__transport {

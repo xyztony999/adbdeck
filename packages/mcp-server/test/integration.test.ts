@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
@@ -19,13 +19,51 @@ interface RpcMessage {
   error?: { code: number; message: string };
 }
 
-function launch(): ReturnType<typeof spawn> {
+function launch(appData?: string): ReturnType<typeof spawn> {
   const child = spawn(process.execPath, [join(__dirname, '..', 'dist', 'bin', 'mcp.js')], {
-    env: { PATH: '', ANDROID_HOME: '', ANDROID_SDK_ROOT: '', APPDATA: mkdtempSync(join(tmpdir(), 'adbdeck-appdata-')), HOME: tmpdir(), NODE_NO_WARNINGS: '1' },
+    env: { PATH: '', ANDROID_HOME: '', ANDROID_SDK_ROOT: '', APPDATA: appData ?? mkdtempSync(join(tmpdir(), 'adbdeck-appdata-')), HOME: tmpdir(), NODE_NO_WARNINGS: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   return child;
 }
+
+/** 启动子进程并收集 stderr，等 initialize 应答回来后关闭 stdin、等退出；返回 stderr 全文 */
+async function launchAndCollectStderr(appData?: string): Promise<string> {
+  const child = launch(appData);
+  const stderrText: string[] = [];
+  let stdout = '';
+  child.stderr!.setEncoding('utf8');
+  child.stderr!.on('data', (chunk: string) => stderrText.push(chunk));
+  child.stdout!.setEncoding('utf8');
+  child.stdout!.on('data', (chunk: string) => (stdout += chunk));
+  const exitCode = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'smoke', version: '0.0.0' } } })}\n`);
+  await waitFor(() => stdout.includes('"id":1'));
+  child.stdin!.end();
+  await Promise.race([exitCode, new Promise<null>((r) => setTimeout(() => r(null), 5_000))]);
+  return stderrText.join('');
+}
+
+// PRD 4.1.1 / W-03：MCP 服务与桌面端同一口径——客户端设置里已配置的 adbPath 优先于自动探测（Gate 2 W-03）。
+describe('MCP 启动读取客户端设置的 adbPath（与桌面端同口径）', () => {
+  it('settings.json 有 adbPath 且文件存在 → 以该路径创建核心（stderr 记一行来源）', async () => {
+    const appData = mkdtempSync(join(tmpdir(), 'adbdeck-appdata-'));
+    mkdirSync(join(appData, 'adbdeck'), { recursive: true });
+    writeFileSync(join(appData, 'adbdeck', 'settings.json'), JSON.stringify({ adbPath: process.execPath }), 'utf8');
+    const stderr = await launchAndCollectStderr(appData);
+    expect(stderr).toContain(`adb path from client settings: ${process.execPath}`);
+    expect(stderr).not.toContain('ADB_ENV_NOT_FOUND');
+  });
+
+  it('adbPath 指向不存在的文件 → 忽略客户端设置，回退自动探测', async () => {
+    const appData = mkdtempSync(join(tmpdir(), 'adbdeck-appdata-'));
+    mkdirSync(join(appData, 'adbdeck'), { recursive: true });
+    writeFileSync(join(appData, 'adbdeck', 'settings.json'), JSON.stringify({ adbPath: join(appData, 'nope.exe') }), 'utf8');
+    const stderr = await launchAndCollectStderr(appData);
+    expect(stderr).not.toContain('adb path from client settings');
+    expect(stderr).toContain('adb unavailable: ADB_ENV_NOT_FOUND');
+  });
+});
 
 describe('MC-04 / MC-06：stdio 入口可独立运行，stdout 只有协议流量', () => {
   it('initialize + tools/list 经 stdio 返回 22 个工具；stdout 每行均为 JSON-RPC；stdin 关闭后退出码 0', async () => {

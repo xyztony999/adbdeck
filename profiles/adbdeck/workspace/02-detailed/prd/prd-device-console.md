@@ -213,7 +213,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 - **处理**：按顺序探测候选：客户端设置中的 adbPath（已配置时优先）→ `ANDROID_HOME/platform-tools` → `ANDROID_SDK_ROOT/platform-tools` → PATH 中的 adb；对首个存在的候选执行 `adb version` 解析版本号；首个成功者胜出。可执行名（adb.exe / adb）与路径分隔由核心平台抽象层处理（P-07）。
 - **输出**：环境结果 `{ ok, path, version, source: manual | env | path, error? }`；设置页回显路径与版本。
 - **异常路径**：全部候选不存在 → `ADB_ENV_NOT_FOUND`，提示「未找到 adb：请安装 Android platform-tools，或在下方指定 adb 路径」；候选存在但执行失败或版本无法解析 → `ADB_ENV_UNUSABLE`，附候选路径与原因；探测超过 5 s → `ADB_ENV_TIMEOUT`，按不可用处理。
-- **规则**：只读探测，不修改环境变量、不自动安装；MCP 服务启动时经同一能力探测，不可用时所有工具返回 `ADB_ENV_NOT_FOUND` 与上述建议。
+- **规则**：只读探测，不修改环境变量、不自动安装；MCP 服务启动时经同一探测顺序——先读客户端设置里的 adbPath（经核心平台抽象层读同一份 settings.json，读到且文件存在才用），没有再走环境变量与 PATH——不可用时所有工具返回 `ADB_ENV_NOT_FOUND` 与上述建议。
 
 #### 4.1.2 adb 路径设置（D-01-02）— 开发者
 
@@ -712,3 +712,4 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
 | v1.0 | 2026-12-01 | 初始生成（D2，输入 = D1 三文档）：第 1–3 章目标 / 范围 / 角色 / 对象 / 状态机；第 4 章 33 个功能块（输入 / 处理 / 输出 / 异常路径）；第 5–6 章对接 / 映射 / 幂等 / 查询 / 导出；第 7 章工具型非功能约束（截图时延、logcat 背压、多设备并发、长驻进程生命周期）；第 8–10 章异常 / 规则 / 历史；第 11 章完备性检查通过；第 12 章 12 项待复核裁决 |
+| v1.1 | 2026-12-01 | /fix（Gate 2 W-03）：4.1.1 规则句明确 MCP 服务启动时同样先读客户端设置的 adbPath（`rule_changed`），与处理节的探测顺序一致 |

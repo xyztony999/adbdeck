@@ -418,6 +418,9 @@ export const t = {
 };
 
 /** 错误码 → 文案（PageSpec 6.3；未知码显示 message 原文 + code） */
+/** 切换当前设备已生效、但记忆值写盘失败时的专属提示（CFG_WRITE_FAILED 在这个场景的含义是「已切换、未记住」，与其它写盘失败不同） */
+export const switchedButNotSaved = '已切换到该设备，但未能记住这次选择（配置文件写入失败），下次启动需要重新选择';
+
 export const errorText = (e: IpcError): string => {
   const msg = e.details?.message;
   const message = typeof msg === 'string' ? msg : e.message;
@@ -547,7 +550,8 @@ export const errorText = (e: IpcError): string => {
     case 'CFG_STORE_CORRUPT':
       return '配置文件损坏，已备份并重置为默认值';
     case 'CFG_WRITE_FAILED':
-      return '已切换，但未能保存设置';
+      // 该码由设置 / 档案 / 配对记录的全部写盘共用，文案保持中性（ER-04 / Gate 2 W-02）；切换设备场景用下面的 switchedButNotSaved
+      return '未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试';
     case 'CFG_PROFILE_VALIDATE_FAILED': {
       const field = e.details?.field;
       return field === 'alias' ? '别名须为 1–32 个字符' : '主机或端口格式不正确';

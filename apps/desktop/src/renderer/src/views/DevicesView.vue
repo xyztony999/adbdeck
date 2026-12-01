@@ -9,7 +9,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import PairingsCard from '@/components/PairingsCard.vue';
 import ProfilesCard from '@/components/ProfilesCard.vue';
 import { connectionMode, deviceState, deviceTransport } from '@/constants/dict';
-import { errorText, t } from '@/locales/zh-CN';
+import { errorText, switchedButNotSaved, t } from '@/locales/zh-CN';
 import { useDevicesStore } from '@/stores/devices';
 import { useEnvStore } from '@/stores/env';
 import { useProfilesStore } from '@/stores/profiles';
@@ -43,7 +43,7 @@ async function refresh(): Promise<void> {
 
 async function selectRow(d: Device): Promise<void> {
   const r = await devices.select(d.serial);
-  if (!r.ok && r.error.code === 'CFG_WRITE_FAILED') void message.warning(errorText(r.error));
+  if (!r.ok && r.error.code === 'CFG_WRITE_FAILED') void message.warning(switchedButNotSaved);
 }
 
 async function disconnectAll(): Promise<void> {

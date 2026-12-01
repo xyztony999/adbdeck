@@ -69,7 +69,7 @@ watch(
 .term {
   height: 100%;
   min-height: 0;
-  background: #0d0d0d;
+  background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
   border-radius: 4px;
   padding: 8px 0;

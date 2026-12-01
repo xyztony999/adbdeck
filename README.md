@@ -2,7 +2,7 @@
 
 **ADB 可视化客户端 + 配套 MCP 服务** —— 在桌面客户端里管理 Android 设备、截图、触控、装应用、传文件、跑 shell、看 logcat；ZCode / Cursor / Codex 等 AI 编码工具经 MCP 调用同一套 adb 能力，截图与命令流水同步显示在客户端内。
 
-> 状态：v1 由 [ai-project-engine](https://github.com/xyztony999) 流水线生成（2026-12-01）。单元 / 契约测试 363 个通过，构建与类型检查全绿；真机联调进行中，详见「已知状态」。
+> 状态：v1 由 [ai-project-engine](https://github.com/xyztony999) 流水线生成（2026-12-01）。单元 / 契约测试 374 个通过（行覆盖 87.6%），构建与类型检查全绿；真机联调进行中，详见「已知状态」。
 
 ## 功能（v1）
 
@@ -39,7 +39,7 @@ AI 代理 ──stdio──▶ MCP 服务（adbdeck-mcp）┘
 
 ## 快速开始
 
-环境：Windows 10 / 11（v1 唯一验证平台，代码留有三平台余地）、Node.js ≥ 22、[Android platform-tools](https://developer.android.com/tools/releases/platform-tools)（`adb` 在 PATH 或 `ANDROID_HOME` 下）。
+环境：Windows 10 / 11（v1 唯一验证平台，代码留有三平台余地）、Node.js ≥ 22、[Android platform-tools](https://developer.android.com/tools/releases/platform-tools)（`adb` 在 PATH 或 `ANDROID_HOME` 下）。adb 路径的解析两端同口径：客户端「设置」里配置的路径优先，否则按 `ANDROID_HOME` / `ANDROID_SDK_ROOT` → PATH 自动探测；MCP 服务启动时读同一份客户端设置。
 
 ```bash
 git clone https://github.com/xyztony999/adbdeck.git
@@ -52,7 +52,7 @@ npm run dev            # 启动桌面客户端（electron-vite dev，热更新�
 
 ```bash
 npm run build          # core → mcp-server → desktop 全量构建
-npm test               # vitest：34 个文件 363 个用例，全部离线（不连设备）
+npm test               # vitest：35 个文件 374 个用例，全部离线（不连设备）
 npm run typecheck      # 全量类型检查
 npm run dist:win       # Windows 安装包（NSIS x64）→ release/
 ```
