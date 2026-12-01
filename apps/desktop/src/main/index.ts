@@ -25,6 +25,8 @@ function createWindow(): BrowserWindow {
     height: 800,
     show: false,
     title: 'adbdeck',
+    // 窗口 / 任务栏图标：开发态与打包态同一路径（resources/ 随 files 进 asar）；资产由 npm run icons 生成
+    icon: join(__dirname, '../../resources/icon.png'),
     backgroundColor: '#1f1f1f',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

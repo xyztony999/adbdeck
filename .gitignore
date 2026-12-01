@@ -4,6 +4,7 @@ dist/
 out/
 release/
 coverage/
+mcp-smoke-shot.png
 *.tsbuildinfo
 .vite/
 

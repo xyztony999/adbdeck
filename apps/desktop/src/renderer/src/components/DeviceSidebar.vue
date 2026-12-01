@@ -20,6 +20,7 @@ import {
 } from '@ant-design/icons-vue';
 import type { Device } from '../../../shared/types';
 import { disconnectDevice, switchUsb } from '@/api/devices';
+import logoUrl from '@/assets/logo.svg';
 import AddWirelessDialog from '@/components/AddWirelessDialog.vue';
 import DictTag from '@/components/DictTag.vue';
 import { deviceState } from '@/constants/dict';
@@ -89,7 +90,8 @@ async function onMenu(key: string | number, d: Device): Promise<void> {
 <template>
   <aside class="sidebar">
     <div class="sidebar__brand">
-      <span class="sidebar__logo">{{ t.app.title }}</span>
+      <img class="sidebar__logo" :src="logoUrl" alt="" width="26" height="26" />
+      <span class="sidebar__name">{{ t.app.title }}</span>
     </div>
 
     <section class="sidebar__section">
@@ -181,9 +183,18 @@ async function onMenu(key: string | number, d: Device): Promise<void> {
   min-height: 0;
 }
 .sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 14px 16px 10px;
 }
 .sidebar__logo {
+  display: block;
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+.sidebar__name {
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.2px;

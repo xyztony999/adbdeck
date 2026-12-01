@@ -7,6 +7,7 @@ const p2 = (n: number): string => String(n).padStart(2, '0');
 export const t = {
   app: {
     title: 'adbdeck',
+    tagline: 'ADB 可视化客户端 + MCP 服务',
     bridgeUnavailable: '桌面桥不可用：本页面只能在 adbdeck 客户端中运行。',
   },
   nav: {

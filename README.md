@@ -1,4 +1,18 @@
+<p align="center">
+  <img src="brand/lockup.svg" alt="adbdeck — ADB 可视化客户端 + MCP 服务" width="372" height="112" />
+</p>
+
 # adbdeck
+
+<p align="center">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xyztony999/adbdeck?style=flat-square" /></a>
+  <a href="https://github.com/xyztony999/adbdeck/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xyztony999/adbdeck?style=flat-square" /></a>
+  <a href="https://github.com/xyztony999/adbdeck/network/members"><img alt="Forks" src="https://img.shields.io/github/forks/xyztony999/adbdeck?style=flat-square" /></a>
+  <a href="https://github.com/xyztony999/adbdeck/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/xyztony999/adbdeck?style=flat-square" /></a>
+  <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A522-3ddc84?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-1677ff?style=flat-square" />
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio-b37feb?style=flat-square" />
+</p>
 
 **ADB 可视化客户端 + 配套 MCP 服务** —— 在桌面客户端里管理 Android 设备、截图、触控、装应用、传文件、跑 shell、看 logcat；ZCode / Cursor / Codex 等 AI 编码工具经 MCP 调用同一套 adb 能力，截图与命令流水同步显示在客户端内。
 

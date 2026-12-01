@@ -21,7 +21,8 @@
     "test:coverage": "vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary",
     "typecheck": "npm run typecheck -w @adbdeck/core && npm run typecheck -w @adbdeck/mcp-server && npm run typecheck -w adbdeck-desktop",
     "dev": "npm run dev -w adbdeck-desktop",
-    "dist:win": "npm run dist:win -w adbdeck-desktop"
+    "dist:win": "npm run dist:win -w adbdeck-desktop",
+    "icons": "node brand/gen-icons.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",

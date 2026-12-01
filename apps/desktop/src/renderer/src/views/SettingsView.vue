@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { setAdbPath } from '@/api/settings';
 import { openFiles } from '@/api/host';
+import logoUrl from '@/assets/logo.svg';
 import { adbSource, locale, platform } from '@/constants/dict';
 import { errorText, t } from '@/locales/zh-CN';
 import { useEnvStore } from '@/stores/env';
@@ -143,6 +144,13 @@ const hubStatusText = computed(() => (env.hub?.status === 'listening' ? t.settin
       </a-card>
 
       <a-card :title="t.settings.about" size="small" data-testid="settings-about">
+        <div class="about__brand">
+          <img class="about__logo" :src="logoUrl" alt="" width="48" height="48" />
+          <div>
+            <div class="about__name">{{ t.app.title }}</div>
+            <div class="secondary">{{ t.app.tagline }}</div>
+          </div>
+        </div>
         <a-descriptions :column="1" size="small">
           <a-descriptions-item :label="t.settings.appVersion">{{ env.appInfo?.version ?? t.common.none }}</a-descriptions-item>
           <a-descriptions-item :label="t.settings.coreVersion">{{ env.appInfo?.coreVersion ?? t.common.none }}</a-descriptions-item>
@@ -163,6 +171,23 @@ const hubStatusText = computed(() => (env.hub?.status === 'listening' ? t.settin
 }
 .actions {
   margin-top: 12px;
+}
+.about__brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.about__logo {
+  display: block;
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.about__name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
 }
 .err {
   color: var(--adb-error);

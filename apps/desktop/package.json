@@ -32,13 +32,15 @@
     "appId": "dev.adbdeck.desktop",
     "productName": "adbdeck",
     "files": [
-      "out/**"
+      "out/**",
+      "resources/**"
     ],
     "directories": {
       "output": "release",
       "buildResources": "build"
     },
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
