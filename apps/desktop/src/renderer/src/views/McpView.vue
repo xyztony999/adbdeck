@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // MCP 接入（PageSpec 4.9）：固定三行（zcode / cursor / codex）注册状态 + 一键注册（确认框列出将写入的文件与条目）+ 导出片段
+// 注册结果就地展示并可留存：备份路径要能事后找回，所以不用会消失、又会盖住工具栏的右上角通知
 import { computed, onMounted, ref } from 'vue';
-import { message, notification } from 'ant-design-vue';
+import { message } from 'ant-design-vue';
 import type { AiTool, McpExport, McpRegistration, McpRegisterResultItem } from '../../../shared/types';
 import { exportMcpFragment, getMcpStatus, registerMcp } from '@/api/mcp';
 import { copyToClipboard, saveTextFile } from '@/api/host';
@@ -9,25 +10,31 @@ import { aiTool, aiToolOrder, registrationStatus } from '@/constants/dict';
 import { errorText, t } from '@/locales/zh-CN';
 import DictTag from '@/components/DictTag.vue';
 
+interface Outcome {
+  type: 'success' | 'warning' | 'error';
+  title: string;
+  lines: string[];
+}
+
 const rows = ref<McpRegistration[]>([]);
 const loading = ref(false);
 const selected = ref<AiTool[]>([]);
 const confirmOpen = ref(false);
 const registering = ref(false);
 const writing = ref<AiTool | null>(null);
+const outcome = ref<Outcome | null>(null);
 
 const ordered = computed(() => aiToolOrder.map((tool) => rows.value.find((r) => r.tool === tool)).filter((r): r is McpRegistration => r !== undefined));
 const canRegister = computed(() => selected.value.length > 0 && !registering.value);
 const selectedRows = computed(() => ordered.value.filter((r) => selected.value.includes(r.tool)));
 
+// 5 列：勾选并入「工具」列；配置路径与条目上下两行放进同一列，拿走其余宽度。表格固定布局 + 最小宽度 860，窄窗口下横向滚动而不是把列挤碎
 const columns = [
-  { key: 'pick', width: 40 },
-  { title: t.mcp.tool, key: 'tool', width: 90 },
-  { title: t.mcp.status, key: 'status', width: 160 },
+  { title: t.mcp.tool, key: 'tool', width: 140 },
+  { title: t.mcp.status, key: 'status', width: 110 },
   { title: t.mcp.configFile, key: 'config' },
-  { title: t.mcp.entry, key: 'entry' },
-  { title: t.mcp.lastRegistered, key: 'last', width: 200 },
-  { key: 'actions', width: 170 },
+  { title: t.mcp.lastRegistered, key: 'last', width: 170 },
+  { key: 'actions', width: 150 },
 ];
 
 const toolLabel = (tool: AiTool): string => aiTool.find((a) => a.code === tool)?.label ?? tool;
@@ -61,7 +68,7 @@ async function doRegister(): Promise<void> {
   try {
     const r = await registerMcp(tools);
     if (!r.ok) {
-      void notification.error({ message: t.mcp.confirmTitle, description: errorText(r.error) });
+      outcome.value = { type: 'error', title: t.mcp.confirmTitle, lines: [errorText(r.error)] };
       confirmOpen.value = false;
       return;
     }
@@ -75,17 +82,25 @@ async function doRegister(): Promise<void> {
   }
 }
 
+/** 把注册结果写进页内结果条：成功的列出备份路径，未完成的逐条说明原因 */
 function report(items: McpRegisterResultItem[]): void {
-  const okCount = items.filter((i) => i.status === 'registered').length;
-  if (okCount > 0) {
-    const backups = items.filter((i) => i.status === 'registered' && i.backupPath).map((i) => t.mcp.backupAt(i.backupPath as string));
-    void message.success(t.mcp.registeredN(okCount), 3);
-    if (backups.length > 0) void notification.info({ message: t.mcp.lastRegistered, description: backups.join('\n') });
-  }
+  const okItems = items.filter((i) => i.status === 'registered');
+  const problems: string[] = [];
   for (const i of items) {
-    if (i.status === 'missing') void message.warning(t.mcp.missingAfterRegister(i.configPath));
-    if (i.status === 'failed' && i.error) void notification.error({ message: toolLabel(i.tool), description: errorText(i.error) });
+    if (i.status === 'missing') problems.push(t.mcp.missingAfterRegister(i.configPath));
+    if (i.status === 'failed' && i.error) problems.push(`${toolLabel(i.tool)}：${errorText(i.error)}`);
   }
+  const backups = okItems.filter((i) => i.backupPath).map((i) => t.mcp.backupAt(i.backupPath as string));
+  if (problems.length === 0) {
+    void message.success(t.mcp.registeredN(okItems.length), 3);
+    outcome.value = { type: 'success', title: t.mcp.registeredN(okItems.length), lines: backups };
+    return;
+  }
+  outcome.value = {
+    type: okItems.length > 0 ? 'warning' : 'error',
+    title: okItems.length > 0 ? t.mcp.partialN(okItems.length, problems.length) : t.mcp.allFailed,
+    lines: [...problems, ...backups],
+  };
 }
 
 async function registerOne(tool: AiTool): Promise<void> {
@@ -95,7 +110,7 @@ async function registerOne(tool: AiTool): Promise<void> {
     if (r.ok) {
       report(r.data);
       await load();
-    } else void notification.error({ message: t.mcp.confirmTitle, description: errorText(r.error) });
+    } else outcome.value = { type: 'error', title: toolLabel(tool), lines: [errorText(r.error)] };
   } finally {
     writing.value = null;
   }
@@ -153,29 +168,42 @@ const formatTimeShort = (iso: string | null): string => (iso ? iso.replace('T', 
       </div>
     </header>
     <a-alert type="info" show-icon :message="t.mcp.intro" class="intro" />
+    <a-alert v-if="outcome" :type="outcome.type" show-icon closable class="outcome" :message="outcome.title" data-testid="mcp-outcome" @close="outcome = null">
+      <template #description>
+        <div v-for="line in outcome.lines" :key="line" class="mono outcome__line">{{ line }}</div>
+      </template>
+    </a-alert>
 
-    <a-table :data-source="ordered" :columns="columns" :pagination="false" row-key="tool" size="middle" :loading="loading" data-testid="mcp-table">
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'pick'">
-          <a-checkbox :checked="selected.includes(record.tool)" :disabled="record.status === 'registered'" @change="(e: { target: { checked: boolean } }) => toggle(record.tool, e.target.checked)" />
+    <div class="mcp-table-wrap">
+      <a-table :data-source="ordered" :columns="columns" :pagination="false" row-key="tool" size="middle" :loading="loading" table-layout="fixed" class="mcp-table" data-testid="mcp-table">
+        <template #bodyCell="{ column, record }">
+        <template v-if="column.key === 'tool'">
+          <div class="tool-cell">
+            <a-checkbox :checked="selected.includes(record.tool)" :disabled="record.status === 'registered'" @change="(e: { target: { checked: boolean } }) => toggle(record.tool, e.target.checked)" />
+            <span class="tool">{{ toolLabel(record.tool) }}</span>
+          </div>
         </template>
-        <template v-else-if="column.key === 'tool'"><span class="tool">{{ toolLabel(record.tool) }}</span></template>
         <template v-else-if="column.key === 'status'">
           <DictTag :dict="registrationStatus" :code="record.status" />
           <div v-if="record.status === 'stale'" class="secondary small">{{ t.mcp.staleHint }}</div>
           <div v-if="record.status === 'failed' && record.error" class="err small">{{ errorText(record.error) }}</div>
         </template>
         <template v-else-if="column.key === 'config'">
-          <span v-if="record.exists" class="mono ellipsis path" :title="record.configPath">{{ record.configPath }}</span>
-          <span v-else class="secondary">{{ t.mcp.notDetected }}<span class="mono"> · {{ record.configPath }}</span></span>
-        </template>
-        <template v-else-if="column.key === 'entry'">
-          <div class="mono ellipsis" :title="entryText(record.command, record.args)">{{ entryText(record.command, record.args) }}</div>
-          <div v-if="record.status === 'stale'" class="mono secondary small" :title="entryText(record.expectedCommand, record.expectedArgs)">→ {{ entryText(record.expectedCommand, record.expectedArgs) }}</div>
+          <div v-if="record.exists" class="mono line" :title="record.configPath">{{ record.configPath }}</div>
+          <div v-else class="line secondary">
+            <span>{{ t.mcp.notDetected }}</span>
+            <span class="mono" :title="record.configPath"> · {{ record.configPath }}</span>
+          </div>
+          <div v-if="record.command" class="mono line secondary" :title="entryText(record.command, record.args)">
+            <span class="line-label">{{ t.mcp.entry }}</span>{{ entryText(record.command, record.args) }}
+          </div>
+          <div v-if="record.status === 'stale' || !record.command" class="mono line" :class="{ expected: record.status === 'stale' }" :title="entryText(record.expectedCommand, record.expectedArgs)">
+            <span class="line-label">{{ t.mcp.expected }}</span>{{ entryText(record.expectedCommand, record.expectedArgs) }}
+          </div>
         </template>
         <template v-else-if="column.key === 'last'">
           <div>{{ formatTimeShort(record.registeredAt) }}</div>
-          <div v-if="record.backupPath" class="mono ellipsis path secondary" :title="record.backupPath">{{ record.backupPath }}</div>
+          <div v-if="record.backupPath" class="mono line secondary" :title="record.backupPath">{{ record.backupPath }}</div>
         </template>
         <template v-else-if="column.key === 'actions'">
           <a-space>
@@ -184,7 +212,8 @@ const formatTimeShort = (iso: string | null): string => (iso ? iso.replace('T', 
           </a-space>
         </template>
       </template>
-    </a-table>
+      </a-table>
+    </div>
 
     <a-modal :open="confirmOpen" :title="t.mcp.confirmTitle" :confirm-loading="registering" :ok-text="t.mcp.registerSelected" :cancel-text="t.common.cancel" :mask-closable="!registering" :closable="!registering" @ok="doRegister" @cancel="confirmOpen = false">
       <p class="secondary">{{ t.mcp.confirmBody }}</p>
@@ -219,6 +248,26 @@ const formatTimeShort = (iso: string | null): string => (iso ? iso.replace('T', 
 .intro {
   margin-bottom: 12px;
 }
+.outcome {
+  margin-bottom: 12px;
+}
+.outcome__line {
+  word-break: break-all;
+  line-height: 1.7;
+}
+/* 窄窗口下整表横向滚动，而不是把列挤碎；固定布局下列宽由表格决定而不是内容，长路径才能可靠地省略 */
+.mcp-table-wrap {
+  overflow-x: auto;
+}
+.mcp-table :deep(table) {
+  table-layout: fixed;
+  min-width: 860px;
+}
+.tool-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .tool {
   font-weight: 600;
   text-transform: capitalize;
@@ -229,10 +278,19 @@ const formatTimeShort = (iso: string | null): string => (iso ? iso.replace('T', 
 .err {
   color: var(--adb-error);
 }
-.path {
-  max-width: 320px;
-  display: inline-block;
-  vertical-align: bottom;
+.line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.7;
+}
+.line-label {
+  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  color: var(--adb-text-secondary);
+  margin-right: 8px;
+}
+.expected {
+  color: var(--adb-primary);
 }
 .confirm-list {
   padding-left: 18px;

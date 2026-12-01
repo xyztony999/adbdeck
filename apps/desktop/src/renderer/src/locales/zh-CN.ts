@@ -379,6 +379,8 @@ export const t = {
     nodePlaceholderHint: '未找到 Node.js，片段中 command 为占位符，请替换为本机 node 路径',
     unknownTool: '未知工具',
     selectAtLeastOne: '请至少勾选一个工具',
+    partialN: (ok: number, bad: number) => `已注册 ${ok} 个工具，${bad} 个未完成`,
+    allFailed: '没有写入任何配置',
   },
   settings: {
     title: '设置',
@@ -394,6 +396,7 @@ export const t = {
     redetect: '重新检测',
     chooseAdb: '选择 adb 路径',
     autoDetect: '恢复自动探测',
+    detectOrderHint: '探测顺序：这里指定的 adb 路径 → ANDROID_HOME / ANDROID_SDK_ROOT 下的 platform-tools → PATH 中的 adb。MCP 服务启动时按同一顺序探测。',
     changeAdbConfirm: '修改 adb 路径会重启设备跟踪，并结束正在进行的日志与命令。继续？',
     adbUpdated: '已更新，正在重新检测',
     language: '界面语言',

@@ -1,21 +1,23 @@
-/* 暗色优先（PageSpec 1.4 / EW-01）：AntD 暗色算法 + CSS 变量，不做第二套主题开关 */
+/* 暗色优先（PageSpec 1.4 / EW-01）：AntD 暗色算法 + CSS 变量，不做第二套主题开关。
+   色板取自品牌（brand/brand.mjs）：Android 绿是唯一强调色，只给可操作 / 进行中 / 成功；底色用品牌的深海军蓝而不是中性灰黑；
+   MCP 紫沿用品牌 violet（与 logo 一致）。信息类提示单独用一个蓝，避免与操作色混淆。 */
 :root {
-  --adb-bg: #141414;
-  --adb-bg-elevated: #1f1f1f;
-  --adb-bg-container: #1d1d1d;
-  --adb-bg-hover: #262626;
-  --adb-border: #303030;
-  --adb-text: #e6e6e6;
-  --adb-text-secondary: #a6a6a6;
-  --adb-primary: #1677ff;
-  --adb-success: #49aa19;
-  --adb-error: #dc4446;
-  --adb-warning: #d89614;
+  --adb-bg: #0b111c; /* 品牌渐变深端：窗口底色 */
+  --adb-bg-container: #0f1726; /* 卡片、表格 */
+  --adb-bg-elevated: #131d2e; /* 侧栏、顶栏、浮层 */
+  --adb-bg-hover: #1c2840; /* 品牌渐变浅端：悬停 */
+  --adb-bg-deep: #05070c; /* 品牌 SCREEN：终端、截图画布、图片查看器的衬底 */
+  --adb-border: #1f2b40; /* 品牌描边 */
+  --adb-text: #f4f6f8; /* 品牌白 */
+  --adb-text-secondary: #a9b4c4;
+  --adb-primary: #3ddc84; /* Android 绿 */
+  --adb-primary-soft-bg: rgba(61, 220, 132, 0.14); /* 选中项底色：主色的淡版 */
+  --adb-info: #4c8dff; /* 仅「信息」类提示 */
+  --adb-success: #3ddc84;
+  --adb-error: #ff6b6b;
+  --adb-warning: #f0b24a;
   --adb-purple: #642ab5;
-  /* 浅紫：暗色主题下的紫色文字与来源标记 */
-  --adb-purple-soft: #b37feb;
-  /* 更深的底色：终端、截图画布、图片查看器的衬底 */
-  --adb-bg-deep: #0d0d0d;
+  --adb-purple-soft: #b37feb; /* MCP 紫：来源标记与紫色文字 */
   --adb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   --adb-sidebar-width: 280px;
   --adb-bar-height: 44px;
@@ -93,7 +95,12 @@ body {
 }
 
 ::selection {
-  background: rgba(22, 119, 255, 0.4);
+  background: rgba(61, 220, 132, 0.32);
+}
+
+/* 键盘焦点框：沿用浏览器默认的宽度与偏移，只把颜色统一成品牌绿 */
+:focus-visible {
+  outline-color: var(--adb-primary);
 }
 
 /* 滚动条（暗色） */
@@ -102,11 +109,11 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #3a3a3a;
+  background: #2a3a52;
   border-radius: 5px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #4a4a4a;
+  background: #3a4d69;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

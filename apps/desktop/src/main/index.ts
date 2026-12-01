@@ -1,6 +1,6 @@
 // Electron 主进程入口：窗口生命周期、应用级服务启动（核心实例 / 配置存储 / 活动事件总线 / 通道服务端 / MCP 注册器）、IPC 注册。
 // 安全基线（EC-01）：contextIsolation / sandbox 开、渲染层无 Node；主进程↔渲染层唯一通道 = preload 的 contextBridge 桥。
-import { BrowserWindow, app, clipboard, dialog, ipcMain } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain } from 'electron';
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fail } from '../shared/result';
@@ -27,7 +27,9 @@ function createWindow(): BrowserWindow {
     title: 'adbdeck',
     // 窗口 / 任务栏图标：开发态与打包态同一路径（resources/ 随 files 进 asar）；资产由 npm run icons 生成
     icon: join(__dirname, '../../resources/icon.png'),
-    backgroundColor: '#1f1f1f',
+    // 与渲染层 --adb-bg 同色（品牌深端），避免窗口出现时先闪一帧灰底
+    backgroundColor: '#0b111c',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -47,6 +49,24 @@ function createWindow(): BrowserWindow {
 
 app.whenReady().then(() => {
   let mainWindow: BrowserWindow | null = null;
+
+  // 菜单栏：不要 Electron 默认的英文菜单（File / Edit / View / Window）。
+  // 打包态彻底移除；开发态只留一个自动隐藏（按 Alt 才出现）的「视图」菜单，放重新加载与开发者工具。
+  if (app.isPackaged) {
+    Menu.setApplicationMenu(null);
+  } else {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: '视图',
+          submenu: [
+            { role: 'reload', label: '重新加载' },
+            { role: 'toggleDevTools', label: '开发者工具' },
+          ],
+        },
+      ]),
+    );
+  }
 
   // 配置目录经核心平台抽象层解析，与 MCP 服务读取 hub.json / settings.json 的位置一致（W-09）
   const configDir = coreConfigDir();

@@ -37,4 +37,9 @@ describe('main/index.ts 装配守卫', () => {
     expect(source).toMatch(/nodeIntegration:\s*false/);
     expect(source).toMatch(/sandbox:\s*true/);
   });
+
+  it('菜单栏：打包态移除 Electron 默认英文菜单，开发态菜单自动隐藏', () => {
+    expect(source).toMatch(/if \(app\.isPackaged\)\s*\{\s*Menu\.setApplicationMenu\(null\);/);
+    expect(source).toMatch(/autoHideMenuBar:\s*true/);
+  });
 });

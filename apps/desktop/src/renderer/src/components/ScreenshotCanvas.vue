@@ -197,7 +197,7 @@ const trailStyle = computed(() => {
   height: 14px;
   margin: -7px 0 0 -7px;
   border-radius: 50%;
-  background: rgba(22, 119, 255, 0.8);
+  background: color-mix(in srgb, var(--adb-primary) 80%, transparent);
 }
 .canvas__hover {
   position: absolute;

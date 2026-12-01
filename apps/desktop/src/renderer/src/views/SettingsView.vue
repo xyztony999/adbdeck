@@ -117,6 +117,7 @@ const hubStatusText = computed(() => (env.hub?.status === 'listening' ? t.settin
           <a-button :loading="savingAdb" data-testid="settings-choose-adb" @click="chooseAdb">{{ t.settings.chooseAdb }}</a-button>
           <a-button :loading="savingAdb" :disabled="!env.config?.adbPath" @click="resetAdb">{{ t.settings.autoDetect }}</a-button>
         </a-space>
+        <p class="hint secondary">{{ t.settings.detectOrderHint }}</p>
       </a-card>
 
       <a-card :title="t.settings.general" size="small" data-testid="settings-general">
@@ -171,6 +172,11 @@ const hubStatusText = computed(() => (env.hub?.status === 'listening' ? t.settin
 }
 .actions {
   margin-top: 12px;
+}
+.hint {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
 }
 .about__brand {
   display: flex;

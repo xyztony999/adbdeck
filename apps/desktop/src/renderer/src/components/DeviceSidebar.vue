@@ -235,7 +235,7 @@ async function onMenu(key: string | number, d: Device): Promise<void> {
   background: var(--adb-bg-hover);
 }
 .dev--active {
-  background: rgba(22, 119, 255, 0.16);
+  background: var(--adb-primary-soft-bg);
 }
 .dev__main {
   flex: 1;
@@ -289,7 +289,7 @@ async function onMenu(key: string | number, d: Device): Promise<void> {
   color: var(--adb-text);
 }
 .nav-item--active {
-  background: rgba(22, 119, 255, 0.16);
+  background: var(--adb-primary-soft-bg);
   color: var(--adb-primary);
 }
 .nav-item__badge {
