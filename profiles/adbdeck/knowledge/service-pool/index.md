@@ -1,6 +1,6 @@
 # service-pool — 外部数据源与集成点
 
-本产品无后端服务。全部外部交互只有三类：**adb 命令行**、**MCP stdio 传输**、**AI 工具配置文件**；外加一个内部集成点（本地同步通道）。
+本产品无后端服务。全部外部交互只有四类：**adb 命令行**、**mDNS 组播（无线服务发现）**、**MCP stdio 传输**、**AI 工具配置文件**；外加一个内部集成点（本地同步通道）。
 
 ## 1. adb 命令行（唯一的外部命令行依赖）
 
@@ -11,7 +11,8 @@
 | adb-track | `adb track-devices`（长驻进程，按行解析） | 设备状态变更流（实时刷新） |
 | adb-connect | `adb connect <host>:<port>` | 无线 TCP 连接（配对后 / tcpip 后） |
 | adb-disconnect | `adb disconnect [<host>:<port>]` | 断开一个或全部无线设备 |
-| adb-pair | `adb pair <host>:<port>`（配对码经 stdin 传入） | Android 11+ 无线调试配对 |
+| adb-pair | `adb pair <host>:<port>`（配对码 / 二维码密码经 stdin 传入） | Android 11+ 无线调试配对；host:port 为**配对端口**（设备「使用配对码配对设备」弹窗显示，或二维码配对时经 mDNS 发现），与连接端口不同 |
+| adb-mdns（不使用） | `adb mdns services` | Windows 上 adb 的 mDNS 依赖 Apple Bonjour，本机实测 `mdns daemon unavailable`；发现改走 §4 的自实现 mDNS（ADR-016） |
 | adb-tcpip | `adb -s <serial> tcpip <port>` | USB 设备切到 TCP 监听（第二种无线模式） |
 | adb-usb | `adb -s <serial> usb` | 切回 USB |
 | adb-shell | `adb -s <serial> shell <cmd>` | 任意 shell 命令 |
@@ -43,3 +44,11 @@
 | tool-codex | `~/.codex/config.toml` | `[mcp_servers.<name>]` | TOML；`command` / `args` / `env` |
 
 > 注册器通用要求（ADR-007）：写前备份（带时间戳）、只增改本服务条目、保留用户其他内容、失败回滚、写入前校验可解析。
+
+## 4. mDNS 组播（无线服务发现，2026-12-01 增量）
+
+| 标识 | 方向 | 说明 |
+|------|------|------|
+| mdns-query | 共享核心 → 局域网组播；接收应答 | UDP `224.0.0.251:5353`，Node `dgram` 自实现（ADR-016），套接字可注入 fake。查询 PTR：`_adb-tls-pairing._tcp.local.`（配对服务，设备打开配对弹窗 / 扫码后广播）与 `_adb-tls-connect._tcp.local.`（连接服务，无线调试开启时广播）；解析 PTR → SRV（port、目标主机名）→ A（IP）；host 取 A 记录，缺则取应答源地址；按服务名去重 |
+
+> 约束：发现是尽力而为——防火墙、路由器 AP 隔离、组播被拦时返回空并附 `unavailable`，调用方回退手动输入，不视为错误；结果不持久化；配对端口只用于 `adb pair`，永不写入已配对设备。

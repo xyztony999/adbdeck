@@ -4,10 +4,10 @@
 |------|-----|
 | 模块 | device-console（domain: core） |
 | 用户类型 | 开发者（`{ws.interaction}/{usertype}/{module}/{module}.md` 的 usertype = developer） |
-| 版本 | v1.0 |
+| 版本 | v1.8 |
 | 状态 | 草稿 |
-| 最后更新 | 2026-12-01 |
-| 输入 | IPC 契约 `{ws.api}/device-console-ipc.md`（47 个请求通道、8 个广播通道、桌面端聚合根类型）、核心类型 `{ws.api}/device-console-mcp.md` 4.1、PRD v1.0、功能清单 `function-list.md`（开发者 39 项菜单）、枚举池与公共枚举、桌面端栈规约 `{stack.specs}` §2 结构规约 / §4 主题与交互规约 |
+| 最后更新 | 2026-12-10 |
+| 输入 | IPC 契约 `{ws.api}/device-console-ipc.md` v1.5（49 个请求通道、8 个广播通道、桌面端聚合根类型）、核心类型 `{ws.api}/device-console-mcp.md` v1.8 3.4.4 / 4.1、PRD v1.5、功能清单 `function-list.md`（开发者 41 项菜单）、枚举池与公共枚举、桌面端栈规约 `{stack.specs}` §2 结构规约 / §4 主题与交互规约；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
 | 技术栈 | Electron 45 + Vue 3.5 + ant-design-vue 4.2 + Pinia 3 + Vue Router 4（栈事实表） |
 | 主题 / 语言 | 暗色优先（antd 暗色算法 + CSS 变量，无主题开关）；界面文案简体中文，集中字典文件 |
 | 设计形态 | 侧栏导航 + 一屏一视图：10 个视图，页面类型按分册推断规则标注（config / hybrid / code） |
@@ -28,13 +28,16 @@
 ### 1.2 页面结构推断（侧栏导航 + 一屏一视图）
 
 ```
-┌──────────────┬───────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────┐
+│ 标题栏（40px，通栏）：品牌 adbdeck          [系统窗口控制钮] │
+├──────────────┼───────────────────────────────────────────────┤
 │ 侧栏（280px） │ 主区：当前设备条 + 当前视图（一屏一视图）          │
-│  品牌 adbdeck │ ┌───────────────────────────────────────────┐ │
-│  ── 设备 ──  │ │ 当前设备条：型号 · serial · 状态 · 操作       │ │
-│  设备列表     │ ├───────────────────────────────────────────┤ │
-│  (常驻)      │ │                                           │ │
-│  [+ 添加无线] │ │   视图（路由决定，见第 5 章）                 │ │
+│  ── 设备 ──  │ ┌───────────────────────────────────────────┐ │
+│  设备列表     │ │ 当前设备条：型号 · serial · 状态 · 操作       │ │
+│  (常驻)      │ ├───────────────────────────────────────────┤ │
+│  ── 已配对设备 ─│ │                                           │ │
+│  (常驻)      │ │   视图（路由决定，见第 5 章）                 │ │
+│  [+ 配对新设备]│ │                                           │ │
 │  ── 控制台 ── │ │                                           │ │
 │  截图与触控   │ │                                           │ │
 │  应用        │ │                                           │ │
@@ -47,15 +50,16 @@
 │  ── 其他 ──  │ │                                           │ │
 │  设置        │ │                                           │ │
 │  ──────────  │ │                                           │ │
-│  adb 环境 ●  │ └───────────────────────────────────────────┘ │
-│  代理 N 在线 │                                               │
+│  adb 环境 ●  │ │                                           │ │
+│  代理 N 在线 │ └───────────────────────────────────────────┘ │
+│              │                                               │
 └──────────────┴───────────────────────────────────────────────┘
 ```
 
 | # | 视图 | 路由 | 视图文件（`src/renderer/src/views/`） | 页面类型 | 推断依据 |
 |---|------|------|--------------------------------------|---------|---------|
 | 1 | 设备列表 | `/devices` | `DevicesView.vue`（整页）+ `components/DeviceSidebar.vue`（侧栏） | config | 列表型；无查询条件；侧栏常驻 + 未选设备时作为落地整页 |
-| 2 | 设备详情与连接 | `/devices/:serial` | `DeviceDetailView.vue` | hybrid | 详情多区块：概要 + 属性列表 + 接入操作 + 档案 / 配对记录两张列表卡 |
+| 2 | 设备详情与连接 | `/devices/:serial` | `DeviceDetailView.vue` | hybrid | 详情多区块：概要 + 属性列表 + 接入操作 + 已配对设备列表卡（4 个区块；v1.2 起原 连接档案 / 配对记录 两卡合并为后者；v1.5：接入操作并入设备头卡，四块通栏） |
 | 3 | 截图与触控 | `/console` | `ConsoleView.vue` | **code** | 画布交互：截图上点按 / 拖拽，坐标换算 |
 | 4 | 应用 | `/apps` | `AppsView.vue` | config | 列表 + 工具栏（安装）+ 行操作 |
 | 5 | 文件 | `/files` | `FilesView.vue` | hybrid | 路径栏 + 文件列表 + 传输队列三区块 |
@@ -72,7 +76,8 @@
 | `useEnvStore` | AdbEnv、hub 状态、app 信息、ClientConfig | `ipc:event.env`、`ipc:event.hub`；`ipc:env.detect`、`ipc:hub.status`、`ipc:app.info`、`ipc:settings.get` | 应用级（启动订阅，不卸载） |
 | `useDevicesStore` | 设备数组（按 serial 索引）、跟踪状态、当前设备 serial | `ipc:event.devices`；`ipc:devices.list` | 应用级 |
 | `useActivityStore` | 活动事件环形 2 000 条、截图墙环形 200 张（含 `png` 字节）、未读计数 | `ipc:event.activity` | 应用级 |
-| `useProfilesStore` | 连接档案、配对记录 | `ipc:profiles.list`、`ipc:pairings.list` 及各自写操作 | 设备列表 / 详情页挂载时加载 |
+| `usePairedDevicesStore` | 已配对设备列表 `PairedDeviceView[]`（含 online） | `ipc:pairedDevices.list` 及 save / delete / refreshPort / connect；`event.devices` 到达时本地重算 online；`event.pairing` 带 host 的 discovering 驱动「刷新端口」行状态 | 应用级（侧栏常驻，启动时加载） |
+| `useWizardStore` | 配对向导的开关、方式（pairing_method / tcpip / direct）、步骤、二维码材料、本次发现的 id | `ipc:pair.prepare`；`event.pairing` | 应用级（向导关闭即清空材料） |
 | `useTerminalStore` | 每设备命令历史（200 条）、运行中命令的输出缓冲（按 commandId） | `ipc:event.command`；`ipc:shell.run` 结果 | 终端页挂载订阅；历史随 store 保留到会话结束 |
 | `useLogcatStore` | 当前会话、行缓冲（5 000）、丢弃计数、过滤条件 | `ipc:event.logcat` | 日志页挂载订阅 |
 | `useTransfersStore` | 进行中与最近的传输（按 transferId） | `ipc:event.transfer` | 文件页挂载订阅；最近 50 条保留 |
@@ -84,16 +89,16 @@
 
 | 项 | 约定 |
 |----|------|
-| 主题 | AntD `theme.darkAlgorithm` + CSS 变量；不做第二套主题开关（栈规约 §4） |
+| 主题 | AntD `theme.darkAlgorithm` + CSS 变量；不做第二套主题开关（栈规约 §4）。界面语言按 ADR-017：扁平标题栏 + 视口固定布局，样式只用 `styles/theme.css` 的令牌与共享词表（卡片 / 井面 / 胶囊芯片 / 下划线 tab / 汇总带 / 键值行 / 行内操作），AntD 组件在 `theme.css` 统一覆写（v1.5） |
 | 文案 | 简体中文、直白、结果导向：结果用「已保存」「已断开」；错误说清「发生了什么 + 下一步」；禁 emoji、感叹号堆叠、「操作成功完成」类系统腔（ER-04 / EW-03）；全部文案集中 `src/renderer/src/locales/zh-CN.ts` |
 | 反馈 | 每个 invoke 的触发控件进入 loading；长耗时操作（配对、连接、切换端口、安装、推送 / 拉取、一键注册）显示进行中面板与结果提示；结果用 `message`，需要用户处理的错误用 `notification`（栈规约 §4） |
 | 实时数据 | 设备列表、日志流、命令输出、活动流水、传输进度、通道状态全部经主进程广播驱动，渲染层订阅，不轮询（栈规约 §4） |
 | 设备门控 | 需要设备的页面（截图与触控 / 应用 / 文件 / 终端 / 日志）在当前设备 state ≠ device 时显示顶部横幅并禁用操作：unauthorized →「请在设备上允许 USB 调试」；offline →「设备离线，重新连接后自动刷新」；未选设备 → 重定向到 `/devices` |
 | 空状态 | 每页有具体的空状态文案与一个下一步按钮（各页「空态」行） |
-| 长列表 | 应用 / 文件 / 日志 / 活动流水使用虚拟滚动；设备、档案、配对记录、MCP 列表不分页（PRD 6.1） |
+| 长列表 | 应用 / 文件 / 日志 / 活动流水使用虚拟滚动；设备、已配对设备、MCP 列表不分页（PRD 6.1）；终端输出 / 日志是固定行高的虚拟列表，超长行尾部省略、悬停看全文，不折行（v1.5） |
 | 时间显示 | 当天显示 `HH:mm:ss`，跨天显示 `MM-DD HH:mm:ss`；耗时 `< 1 000` 显示 ms，否则 `N.N s` |
 | 字节显示 | 1024 进制，保留 1 位小数（如 `1.4 MB`） |
-| 确认框 | 破坏性操作二次确认：卸载应用、清空命令历史、清空活动流水、一键注册（列出将写入的文件） |
+| 确认框 | 破坏性操作二次确认：卸载应用、清空命令历史、清空活动流水、一键注册（列出将写入的文件）、删除已配对设备（轻确认：Popconfirm「删除 <别名>？手机上的配对关系不会被取消」） |
 | 错误映射 | `error.code` → 文案表（6.3）；未知码显示 `message` 原文 + code |
 
 ## 2. Action 定义（FX-006 ~ FX-016）
@@ -110,18 +115,19 @@
 | devices.list | 设备列表 | `ipc:devices.list` | 无 | `Device[]` | 侧栏首次加载、「刷新」 |
 | devices.detail | 设备详情 | `ipc:devices.detail` | serial: string | `DeviceDetail` | 设备详情页加载 |
 | devices.select | 设为当前设备 | `ipc:devices.select` | serial: string \| null | `{ serial }` | 侧栏点击设备；设备从列表移除时传 null |
-| devices.connect | 无线连接 | `ipc:devices.connect` | host: string; port: number | `ConnectResult` | 添加无线设备向导（配对后连接 / 无线连接 / TCP 端口第二步） |
+| devices.connect | 无线连接 | `ipc:devices.connect` | host: string; port: number | `ConnectResult` | 配对新设备向导（配对后连接 / TCP 端口第二步 / 已知地址） |
 | devices.disconnect | 断开无线设备 | `ipc:devices.disconnect` | { host?, port?, all? } | `DisconnectResult` | 侧栏设备项菜单、当前设备条、详情页 |
-| devices.tcpip | 切换到 TCP 端口 | `ipc:devices.tcpip` | serial: string; port?: number | `TcpipResult` | 添加无线设备向导（TCP 端口第一步）、详情页 |
+| devices.tcpip | 切换到 TCP 端口 | `ipc:devices.tcpip` | serial: string; port?: number | `TcpipResult` | 配对新设备向导（TCP 端口第一步）、详情页 |
 | devices.usb | 切回 USB | `ipc:devices.usb` | serial: string | `UsbSwitchResult` | 侧栏设备项菜单、当前设备条、详情页 |
-| pair.start | 无线调试配对 | `ipc:pair.start` | host: string; port: number; code: string | `PairResult` | 添加无线设备向导（配对码第一步） |
-| pairings.list | 配对记录列表 | `ipc:pairings.list` | 无 | `Pairing[]` | 设备列表 / 详情页「配对记录」卡 |
-| pairings.save | 保存配对记录 | `ipc:pairings.save` | host: string; port: number; alias?: string | `Pairing` | 向导配对成功后的「保存配对记录」（默认勾选） |
-| pairings.delete | 删除配对记录 | `ipc:pairings.delete` | id: string | void | 「配对记录」卡行操作 |
-| profiles.list | 连接档案列表 | `ipc:profiles.list` | 无 | `ConnectionProfile[]` | 设备列表 / 详情页「连接档案」卡 |
-| profiles.save | 保存连接档案 | `ipc:profiles.save` | id?: string; alias: string; host: string; port: number; connectionMode: connection_mode code | `ConnectionProfile` | 「连接档案」卡新建 / 编辑；向导连接成功后的「保存为档案」 |
-| profiles.delete | 删除连接档案 | `ipc:profiles.delete` | id: string | void | 「连接档案」卡行操作 |
-| profiles.connect | 从档案连接 | `ipc:profiles.connect` | id: string | `{ result: ConnectResult; profile: ConnectionProfile }` | 「连接档案」卡行操作「连接」 |
+| pair.start | 无线调试配对 | `ipc:pair.start` | host: string; port: number; code: string | `PairResult` | 配对新设备向导（配对码第一步；二维码发现配对服务后自动调用，code = 密码） |
+| pair.prepare | 二维码准备材料 | `ipc:pair.prepare` | 无 | `{ name, password, uri }` | 向导进入二维码方式时 |
+| wireless.discover | 无线服务发现 | `ipc:wireless.discover` | id: string; services?: mdns_service_type code[]; timeoutMs?: number; mode?: 'window' \| 'first' | `DiscoverResult` | 向导二维码等待（services=['pairing']、mode='first'、timeoutMs=120000）；配对后取连接端口（services=['connect']） |
+| wireless.discoverCancel | 取消发现 | `ipc:wireless.discoverCancel` | id: string | `{ cancelled: boolean }` | 向导关闭 / 用户点「取消等待」 |
+| pairedDevices.list | 已配对设备列表 | `ipc:pairedDevices.list` | 无 | `PairedDeviceView[]` | 侧栏已配对设备区加载、整页与详情页的已配对设备卡 |
+| pairedDevices.save | 保存已配对设备 | `ipc:pairedDevices.save` | id?: string; alias?: string; host: string; port: number; connectionMode: connection_mode code; pairedAt?: string | `PairedDevice` | 编辑对话框；向导连接成功后的自动保存 |
+| pairedDevices.delete | 删除已配对设备 | `ipc:pairedDevices.delete` | id: string | void | 已配对设备行菜单「删除」 |
+| pairedDevices.refreshPort | 刷新连接端口 | `ipc:pairedDevices.refreshPort` | id: string | `{ updated, port, device: PairedDeviceView, unavailable }` | 已配对设备行菜单「刷新端口」 |
+| pairedDevices.connect | 连接已配对设备 | `ipc:pairedDevices.connect` | id: string | `{ result: ConnectResult; device: PairedDeviceView }` | 已配对设备行点击 / 「连接」 |
 | screen.capture | 截图 | `ipc:screen.capture` | serial: string | `Screenshot`（含 png: Uint8Array） | 截图与触控页「截图」「刷新截图」、自动刷新 |
 | screen.save | 保存截图 | `ipc:screen.save` | png: Uint8Array; suggestedName?: string | `{ canceled: true } \| { canceled: false, path }` | 截图与触控页「保存」、截图墙大图「保存」 |
 | input.tap | 点按 | `ipc:input.tap` | serial: string; x: integer; y: integer | `InputEvent` | 截图画布单击 |
@@ -156,7 +162,7 @@
 |---------|---------|------|-------|
 | event.env | `ipc:event.env` | `AdbEnv` | `useEnvStore`（应用级） |
 | event.devices | `ipc:event.devices` | `{ kind: device_change_kind code; device?: Device; at }` | `useDevicesStore`（应用级） |
-| event.pairing | `ipc:event.pairing` | `{ state: pairing_status code; host; port; error? }` | 添加无线设备向导（打开期间） |
+| event.pairing | `ipc:event.pairing` | `{ state: pairing_status code; method?: pairing_method code; host?; port?; error? }` | 配对新设备向导（打开期间）；`usePairedDevicesStore`（discovering → 「刷新端口」行状态） |
 | event.activity | `ipc:event.activity` | `ActivityEvent`（MCP 来源的 screenshot 事件附 `png: Uint8Array`） | `useActivityStore`（应用级）；截图与触控页监听其中的 screenshot 事件 |
 | event.command | `ipc:event.command` | `{ commandId, serial, kind: 'start' \| 'chunk' \| 'state', record?, stream?, text? }` | `useTerminalStore`（终端页挂载期间） |
 | event.logcat | `ipc:event.logcat` | `{ sessionId, serial, lines: LogcatLine[], dropped, ended?: LogcatSession }` | `useLogcatStore`（日志页挂载期间） |
@@ -171,8 +177,9 @@
 |---------|---------|---------|------------------------|
 | device_state | `{conv.enum_pool}` device_state | 侧栏设备列表、当前设备条、设备详情、连接向导 | device → success；offline → default；unauthorized → warning；recovery → processing；connecting → processing |
 | device_transport | `{conv.enum_pool}` device_transport | 侧栏设备列表、设备详情 | usb → default；tcp → processing（图标：USB / Wi-Fi） |
-| connection_mode | `{conv.enum_pool}` connection_mode | 设备详情、连接档案卡 | usb → default；wireless_pairing → processing；wireless_tcpip → cyan |
-| pairing_status | `{conv.enum_pool}` pairing_status | 添加无线设备向导进度 | idle → default；pairing → processing；paired → cyan；connecting → processing；failed → error |
+| connection_mode | `{conv.enum_pool}` connection_mode | 设备详情、已配对设备列表、已知地址方式的选择 | usb → default；wireless_pairing → processing；wireless_tcpip → cyan |
+| pairing_status | `{conv.enum_pool}` pairing_status | 配对新设备向导进度 | idle → default；waiting → processing；pairing → processing；paired → cyan；discovering → processing；connecting → processing；failed → error |
+| pairing_method | `{conv.enum_pool}` pairing_method（v1.2 新增） | 配对新设备向导方式切换、进度文案 | code → default；qr → cyan |
 | registration_status | `{conv.enum_pool}` registration_status | MCP 接入 | registered → success；missing → default；stale → warning；failed → error |
 | activity_type | `{conv.enum_pool}` activity_type | 活动流水（类型标签与图标） | screenshot → cyan；command → geekblue；input → blue；app → purple；file → gold；connection → green |
 | activity_source | `{conv.enum_pool}` activity_source | 活动流水、截图与触控来源标记 | client → default（本机）；mcp → purple（MCP 代理） |
@@ -180,6 +187,7 @@
 | transfer_status | `{conv.enum_pool}` transfer_status | 文件页传输队列 | running → processing；succeeded → success；failed → error |
 | command_status | `{conv.enum_pool}` command_status | 终端输出尾行、历史列表 | running → processing；succeeded → success；failed → error；timeout → warning；cancelled → default |
 | logcat_end_reason | `{conv.enum_pool}` logcat_end_reason | 日志页会话状态 | stopped → default；replaced → processing；device_lost → warning；host_exit → default；error → error |
+| property_group | `{conv.enum_pool}` property_group（v1.6 新增） | 设备详情系统属性卡的分组标题 | 不着色（纯文字标题 + 条数） |
 | app_scope | `{conv.enum_pool}` app_scope | 应用页范围切换 | 第三方 / 全部（单选） |
 | adb_source | `{conv.enum_pool}` adb_source | 侧栏环境指示、设置页环境卡 | manual → cyan；env → blue；path → default |
 | log_level | `{conv.common_enums}` log_level | 日志页级别过滤与级别标签 | V → default；D → blue；I → green；W → warning；E → error；F → error（加粗） |
@@ -189,7 +197,7 @@
 | locale | `{conv.common_enums}` locale | 设置页通用卡 | zh-CN（v1 唯一可选） |
 | platform | `{conv.common_enums}` platform | 设置页关于卡 | 文本 |
 
-未在界面显示、仅作内部判断的枚举：`app_action`、`connection_action`（活动流水摘要由 code 取 label 显示）、`device_change_kind`（store 内部）、`output_stream`（终端渲染样式）、`hub_close_code`（主进程侧）。
+未在界面显示、仅作内部判断的枚举：`app_action`、`connection_action`（活动流水摘要由 code 取 label 显示）、`device_change_kind`（store 内部）、`output_stream`（终端渲染样式）、`hub_close_code`（主进程侧）、`mdns_service_type`（发现调用的参数与结果分类，v1.2）。
 
 ## 4. 页面规格
 
@@ -203,7 +211,7 @@
 | 页面类型 | config（列表型） |
 | 进入条件 | 无；未选设备时为落地页 |
 | 查询条件 | 无（显示全部在线设备）；工具栏一个「刷新」 |
-| 空态 | 「没有发现设备。用 USB 线连接手机并在手机上允许 USB 调试，或添加无线设备。」+ 按钮「添加无线设备」 |
+| 空态 | 「没有发现设备。用 USB 线连接手机并在手机上允许 USB 调试，或配对一台无线设备。」+ 按钮「配对新设备」 |
 | 环境异常态 | AdbEnv.ok=false 时列表上方横幅：「未找到 adb：请安装 Android platform-tools，或在设置中指定 adb 路径。」+ 按钮「打开设置」（`env.detect` / `ipc:event.env`） |
 
 **区块 A：设备列表**
@@ -227,78 +235,75 @@
 | 切回 USB | 菜单项 | devices.usb `{ serial }` | transport=tcp | 转圈 | 「已切回 USB，请重新插线」 | DEV_USB_SWITCH_FAILED：「切回失败：<message>」 |
 | 断开全部无线设备 | 工具栏菜单（整页） | devices.disconnect `{ all: true }` | 存在 tcp 设备 | 转圈 | 「已断开 N 台无线设备」 | 同上 |
 
-**区块 B：添加无线设备（按钮 → `components/AddWirelessDialog.vue`）**
+**区块 B：已配对设备（侧栏常驻 `components/PairedDevicesList.vue`；整页与详情页用表格版 `components/PairedDevicesCard.vue`，同 store 同 Action）**
 
-向导为 Dialog，顶部 Radio 切换三种方式；进度由 `event.pairing` 驱动（Steps 组件显示 pairing_status）。
+v1.2：合并原「连接档案」与「配对记录」。记录的是设备的**连接地址**（IP + 连接端口），配对并连接成功后自动出现；地址变了可以改。
 
-| 方式（connection_mode） | 步骤 | 表单字段（来源：请求载荷） | Action | 成功后 |
-|------------------------|------|--------------------------|--------|-------|
-| 无线调试（配对码）wireless_pairing | ① 配对 | host（Input，必填，IPv4/主机名）；port（InputNumber 1–65535）；code（Input，6 位数字，密码样式） | pair.start | 进入 ②；自动勾选「保存配对记录」→ pairings.save `{ host, port, alias? }` |
-| | ② 连接 | host（预填①的 host，可改）；port（空，占位「连接端口，与配对端口不同」）；alias（可选） | devices.connect | 「已连接，设备出现在列表中」；可勾选「保存为连接档案」→ profiles.save（connectionMode=wireless_pairing） |
-| 无线（TCP 端口）wireless_tcpip | ① 切换端口 | USB 设备（Select：transport=usb 且 state=device）；port（InputNumber 1024–65535，默认 5555） | devices.tcpip `{ serial, port }` | 进入 ②（提示「设备会先消失再出现」） |
-| | ② 连接 | host（Input）；port（预填①的 port） | devices.connect | 同上；档案 connectionMode=wireless_tcpip |
-| 无线连接（已知地址） | ① 连接 | host；port | devices.connect | 「已连接」；可保存为档案 |
+| 字段 | 来源 | 组件 | 说明 |
+|------|------|------|------|
+| 别名 | `PairedDevice.alias`（空时回退 `Device.model`，再回退 host:port） | 文本 | 在线时加粗 |
+| 地址 | `PairedDevice.host` + `port` | 等宽文本 | port 是连接端口 |
+| 连接方式 | `PairedDevice.connectionMode`（dict connection_mode） | Tag | 无线调试（配对）/ 无线（TCP 端口） |
+| 在线 | `PairedDeviceView.online` | 状态点 + 文字 | 规则同主进程：host:port 等于某 state=device 的 tcp 设备 serial；`event.devices` 到达时本地重算 |
+| 上次连接 | `PairedDevice.lastConnectedAt` | 相对时间 | 空 →「从未」 |
 
-| 操作 | 前置 / 禁用 | 进行中 | 失败文案（code → 文案） |
-|------|------------|--------|----------------------|
-| 配对 | 三字段通过校验 | 步骤条 pairing，按钮「配对中…」 | DEV_PAIR_CODE_INVALID →「配对码不对。核对手机「无线调试」页面的六位数字后重试」；DEV_PAIR_TIMEOUT →「配对超时（15 秒无响应）。确认手机和电脑在同一 Wi-Fi」；DEV_PAIR_UNREACHABLE →「连不上配对地址。确认同一 Wi-Fi、手机已开启无线调试」；DEV_PAIR_BUSY →「已有一次配对正在进行，等它结束再试」；SYS_ARG_INVALID → 字段级提示 |
-| 连接 | host / port 校验 | 步骤条 connecting，按钮「连接中…」 | DEV_CONNECT_FAILED →「连接失败。核对地址和端口；配对码方式需先完成配对」；DEV_CONNECT_UNPAIRED →「这台设备还没配对，先完成配对再连接」；DEV_CONNECT_TIMEOUT →「连接超时（15 秒）。确认手机 Wi-Fi 在线」 |
-| 切换端口 | 所选 USB 设备 state=device | 步骤条「切换中…」，进度文案「等待设备以无线方式重新出现（最多 10 秒）」 | DEV_TCPIP_NOT_USB →「只能对已授权的 USB 设备切换端口」；DEV_TCPIP_FAILED →「切换失败：<message>」；DEV_TCPIP_REAPPEAR_TIMEOUT →「设备没有以无线方式重新出现。确认手机 IP 后用「无线连接」」 |
+| 操作 | 按钮 | Action | 前置 / 禁用 | 进行中 | 成功 | 失败 |
+|------|------|--------|------------|--------|------|------|
+| 加载 | 启动 / 保存与删除后 | pairedDevices.list | 总可用 | 列表加载态 | 列表更新 | CFG_STORE_CORRUPT：warning「配置文件损坏，已备份并重置为默认值」+ 空列表 |
+| 连接 | 点击行 / 「连接」 | pairedDevices.connect `{ id }` | 总可用 | 行内转圈 | 「已连接 <别名>」；设备出现在设备列表并设为当前设备；online 变 true | DEV_CONNECT_FAILED →「连接失败。核对 IP 和端口是否变了：可「刷新端口」或「编辑」」；DEV_CONNECT_UNPAIRED →「这台设备还没配对，先配对一次」；DEV_CONNECT_TIMEOUT →「连接超时（15 秒）。确认手机 Wi-Fi 已开启」；CFG_PROFILE_NOT_FOUND → 刷新列表 |
+| 编辑 | 行菜单「编辑」 | pairedDevices.save `{ id, alias, host, port }` | — | 「保存」转圈 | 「已保存」 | CFG_PROFILE_VALIDATE_FAILED → 字段级提示；CFG_WRITE_FAILED 见 6.3 |
+| 刷新端口 | 行菜单「刷新端口」 | pairedDevices.refreshPort `{ id }` | — | 行内转圈（约 5 秒） | updated=true：「已更新端口：<port>」；updated=false：「没有发现这台设备。请确认手机已开启无线调试，或手动修改端口」 | CFG_WRITE_FAILED 见 6.3；发现不可用不算失败 |
+| 删除 | 行菜单「删除」 | pairedDevices.delete `{ id }` | — | — | 「已删除 <别名>」 | CFG_WRITE_FAILED 见 6.3 |
+
+**编辑对话框（`components/PairedDeviceEditDialog.vue`）**：字段 3 个 → Dialog：别名（Input，≤ 32，可空）、IP 地址（Input，必填）、端口（InputNumber 1–65535，标签「连接端口」）；说明行「手机「无线调试」主页面上「IP 地址和端口」显示的就是这两项」。按钮「保存 / 取消」。
+
+空态：「还没有已配对设备。用「配对新设备」完成一次配对，之后会自动出现在这里。」
+
+**区块 C：配对新设备（按钮 → `components/PairDeviceDialog.vue`）**
+
+向导为 Dialog，顶部 Radio 切换四种方式；配对码 / 二维码两步、TCP 端口两步、已知地址一步。进度由 `event.pairing` 驱动（Steps 显示 pairing_status）。**连接成功即自动保存为已配对设备**，不需要额外勾选。
+
+| 方式 | 步骤 | 表单字段（来源：请求载荷） | Action | 成功后 |
+|------|------|--------------------------|--------|-------|
+| 配对码（wireless_pairing / `code`） | ① 配对 | IP 地址（Input，必填）；配对端口（InputNumber 1–65535）；配对码（Input.Password，6 位数字）；说明行「在手机 无线调试 → 使用配对码配对设备 里查看」 | pair.start | 进入 ② 并**自动发现连接端口** |
+| | ② 连接 | IP 地址（预填①的 IP，可改）；连接端口（InputNumber；自动发现到则预填并显示「已自动找到连接端口」；未发现则留空并提示「没有自动找到连接端口，请输入手机 无线调试 主页面的端口」）；别名（可选） | wireless.discover `{ id, services: ['connect'], timeoutMs: 5000 }` → devices.connect | 「已连接，设备出现在列表中」→ pairedDevices.save（upsert；alias 空时取设备型号）→ 侧栏「已配对设备」出现 |
+| 二维码（wireless_pairing / `qr`） | ① 扫码配对 | 二维码（`components/QrCode.vue` 渲染 `uri`，白底，≥ 200×200）；名称（Input，预填 `pair.prepare` 返回的 name，≤ 32，只允许字母 / 数字 / `-` / `.`，其余字符输入即被替换为 `-`；修改后用同一密码重新拼 uri 并重新开始等待）；提示「在手机上打开 无线调试 → 使用二维码配对设备，扫描这个二维码」；倒计时「等待手机扫码… 剩余 N 秒」 | pair.prepare → wireless.discover `{ id, services: ['pairing'], mode: 'first', timeoutMs: 120000 }` → 发现后自动 pair.start（code = password） | 自动进入 ②（同配对码 ②） |
+| | ② 连接 | 同配对码 ② | 同上 | 同上 |
+| TCP 端口（wireless_tcpip） | ① 切换端口 | USB 设备（Select：transport=usb 且 state=device）；端口（InputNumber 1024–65535，默认 5555） | devices.tcpip `{ serial, port }` | 进入 ②（提示「设备会先消失再出现」） |
+| | ② 连接 | IP 地址（Input）；端口（预填①的端口） | devices.connect | 「已连接」→ pairedDevices.save（connectionMode=wireless_tcpip，pairedAt 不传） |
+| 已知地址 | ① 连接 | IP 地址；端口；连接方式（Select：无线调试（配对）/ 无线（TCP 端口）；默认按端口推断：5555 → 无线（TCP 端口），否则 → 无线调试（配对））；说明行（随选项切换）——无线调试（配对）：「手机「无线调试」主页面上显示的 IP 和端口。电脑之前和这台手机配对过（配对码或二维码）就能直接连」；无线（TCP 端口）：「用数据线执行过「切换 TCP 端口」的设备。不用配对，端口固定（默认 5555），手机重启后要重新切换」 | devices.connect | 「已连接」→ pairedDevices.save |
+
+| 场景 | 前置 / 禁用 | 进行中 | 结果与文案 |
+|------|------------|--------|-----------|
+| 配对 | 三字段通过校验 | 步骤条 pairing，按钮「配对中…」 | DEV_PAIR_CODE_INVALID →「配对码不对。核对手机上的六位数字后重试」；DEV_PAIR_TIMEOUT →「配对超时（15 秒无响应）。确认手机和电脑在同一个 Wi-Fi」；DEV_PAIR_UNREACHABLE →「连不上配对地址。确认同一个 Wi-Fi、手机已开启无线调试」；DEV_PAIR_BUSY →「已有一次配对正在进行，等它结束再试」；SYS_ARG_INVALID → 字段级提示 |
+| 等待扫码 | 已展示二维码 | 步骤条 waiting，倒计时，按钮「取消等待」 | 120 秒内未发现 → 回到本步并提示「没有发现手机。请确认手机已扫码，并且和电脑在同一个 Wi-Fi」；`unavailable: true` →「无法监听局域网发现服务，可能被防火墙拦截。可以改用配对码方式」+ 按钮「改用配对码」；用户取消 / 关闭向导 → wireless.discoverCancel，回到 idle |
+| 发现连接端口 | 配对成功 | 步骤条 discovering（最多 5 秒） | 取到 → 预填端口并自动继续连接；未取到 → 端口留空、提示手填（不算失败）；`unavailable: true` → 同上并附防火墙提示 |
+| 连接 | IP / 端口校验 | 步骤条 connecting，按钮「连接中…」 | DEV_CONNECT_FAILED →「连接失败。核对地址和端口；没配对过的设备要先配对」；DEV_CONNECT_UNPAIRED →「这台设备还没配对，先完成配对再连接」；DEV_CONNECT_TIMEOUT →「连接超时（15 秒）。确认手机 Wi-Fi 已开启」 |
+| 切换端口 | 所选 USB 设备 state=device | 步骤条「切换中…」，进度文案「等待设备以无线方式重新出现（最多 10 秒）」 | DEV_TCPIP_NOT_USB →「只能对已授权的 USB 设备切换端口」；DEV_TCPIP_FAILED →「切换失败：<message>」；DEV_TCPIP_REAPPEAR_TIMEOUT →「设备没有以无线方式重新出现。确认手机 IP 后用「已知地址」」 |
+| 自动保存 | 连接成功后 | 无（后台） | pairedDevices.save 失败 → 不影响连接结果，warning「设备已连接，但没能保存到已配对设备：<message>」 |
 
 成功但设备未达 device（ConnectResult.message 非空）：「已发送连接请求，设备尚未上线，稍后自动刷新」。
 
-**区块 C：连接档案（整页 / 详情页共用 `components/ProfilesCard.vue`）**
-
-| 字段 | 来源 | 组件 |
-|------|------|------|
-| 别名 | `ConnectionProfile.alias` | 文本（链接） |
-| 地址 | `ConnectionProfile.host` + `port` | 等宽文本 |
-| 连接方式 | `ConnectionProfile.connectionMode`（dict） | Tag |
-| 上次连接 | `ConnectionProfile.lastConnectedAt` | 相对时间（「从未」为空） |
-| 操作 | — | 连接 / 编辑 / 删除 |
-
-| 操作 | 按钮 | Action | 表单字段 | 反馈 |
-|------|------|--------|---------|------|
-| 加载 | 进入页面 / 保存后 | profiles.list | — | 表格加载态；CFG_STORE_CORRUPT 以 warning 提示 |
-| 新建 / 编辑 | 新建档案 / 编辑 | profiles.save | alias（≤ 32）、host、port、connectionMode（Select：仅 wireless_pairing / wireless_tcpip）→ 字段数 4 → Dialog | 「已保存」；CFG_PROFILE_ALIAS_DUPLICATE →「别名已存在，请换一个」；CFG_PROFILE_VALIDATE_FAILED → 字段级提示 |
-| 连接 | 连接 | profiles.connect `{ id }` | — | 进行中按钮转圈；成功「已连接，设备出现在列表中」并刷新 lastConnectedAt；失败同「连接」 |
-| 删除 | 删除（确认：「删除档案 <alias>？不影响设备连接」） | profiles.delete | — | 「已删除」；CFG_PROFILE_NOT_FOUND → 刷新列表 |
-
-空态：「还没有连接档案。添加无线设备时可勾选「保存为连接档案」。」
-
-**区块 D：配对记录（共用 `components/PairingsCard.vue`）**
-
-| 字段 | 来源 | 组件 |
-|------|------|------|
-| 地址 | `Pairing.host` + `port` | 等宽文本 |
-| 别名 | `Pairing.alias` | 文本（空显示「—」） |
-| 配对时间 | `Pairing.pairedAt` | 时间 |
-
-| 操作 | 按钮 | Action | 反馈 |
-|------|------|--------|------|
-| 加载 | 进入页面 | pairings.list | 表格加载态；CFG_STORE_CORRUPT 以 warning 提示 |
-| 删除 | 删除（确认：「删除这条配对记录？手机上的配对关系不会被取消」） | pairings.delete | 「已删除」；CFG_PAIRING_NOT_FOUND → 刷新列表 |
-
-空态：「没有配对记录」。说明行（卡片底部）：「配对凭据由 adb 保存，这里只记录地址与时间。」
+取消规则：`waiting` 可随时取消（wireless.discoverCancel）；`pairing` / `connecting` 不可取消（adb 自带 15 秒超时），关闭向导只隐藏界面、流程自然结束。二维码内容含配对密码：只在向导内展示，不截图、不进活动流水、关闭即清空。
 
 ### 4.2 页面：设备详情与连接（`/devices/:serial`）
 
 | 项 | 内容 |
 |----|------|
 | 路由 / 视图 | `/devices/:serial` → `views/DeviceDetailView.vue` |
-| 页面类型 | hybrid（5 个区块） |
+| 4.2 页面类型 | hybrid（4 个区块） — 见 1.2 视图表 |
 | 进入条件 | serial 在列表（不在时整页空态：「设备已不在线」+ 返回按钮） |
 | 数据加载 | 进入时 `devices.detail`；状态列实时取 `useDevicesStore` |
-| 查询条件 | 系统属性卡有客户端关键字过滤（Input，即时） |
+| 查询条件 | 系统属性卡有客户端关键字过滤（Input，即时；v1.6：同时匹配中文名、键名、值，有匹配的分组自动展开） |
 | 空态 / 错误态 | detail 失败：DEV_STATE_OFFLINE →「设备离线，属性读取失败」；DEV_STATE_UNAUTHORIZED →「未授权：请在设备上允许 USB 调试」；DEV_PROPS_TIMEOUT →「读取属性超时，点「重新读取」」 |
 
 **区块 A：设备概要（detail Card）**
 
 | 字段 | 来源 | 组件 |
 |------|------|------|
-| 型号 / 品牌 | `DeviceDetail.summary.model` / `brand` | Descriptions |
-| Android 版本 / SDK 级 | `summary.androidVersion` / `sdkLevel` | Descriptions |
-| 分辨率 | `summary.resolution.width × height`（null →「未读取」） | Descriptions |
+| 型号 / 品牌 | `DeviceDetail.summary.model` / `brand` | 键值行（`theme.css` 的 `.kv`，两项一排） |
+| Android 版本 / SDK 级 | `summary.androidVersion` / `sdkLevel` | 键值行（`theme.css` 的 `.kv`，两项一排） |
+| 分辨率 | `summary.resolution.width × height`（null →「未读取」） | 键值行（`theme.css` 的 `.kv`，两项一排） |
 | 序列号 / 产品名 | `Device.serial` / `Device.product`（store） | 等宽，可复制 |
 | 状态 | `Device.state`（dict） | Tag（实时） |
 | 传输方式 / 连接方式 | `Device.transport` / `connectionMode`（dict） | Tag |
@@ -309,21 +314,35 @@
 
 | 字段 | 来源 | 组件 |
 |------|------|------|
-| 属性名 | `DeviceDetail.properties[].key` | 等宽 |
+| 中文名 | `DeviceDetail.properties[].label`（可缺省） | 常见属性行的主文字；没有 label 的行不出现这一列 |
+| 属性名 | `DeviceDetail.properties[].key` | 等宽；常见属性行里紧跟在中文名后面（次要色） |
 | 值 | `DeviceDetail.properties[].value` | 等宽，可复制 |
+| 区 / 组标题 | 常见属性区用固定文案；分组取 `properties[].group`（dict `property_group`）加条数 | 可折叠的标题行（箭头 + 文字 + 条数） |
 
-虚拟滚动；关键字过滤为客户端包含匹配；空态：「未读取到属性」。
+**呈现规则（v1.6）**：
+
+- 两个区。**常见属性区**：`label` 非空的属性，顺序即接口返回顺序（核心已按常见属性清单排好，界面不再排序）；标题「常见属性 N」。**分组区**：其余属性按 `group` 归组，顺序即枚举池 `property_group` 的顺序，组内按键名升序；标题「分组中文名 N」。
+- 默认状态：常见属性区展开，其余分组全部折叠。点击标题行切换展开 / 折叠；卡头提供「全部展开」「全部折叠」两个文字按钮（作用于全部分组，含常见属性区）。没有属性的分组不显示标题；没有常见属性时不显示常见属性区。
+- 每条属性只出现一次：有中文名的在常见属性区，其余在所属分组。
+- 关键字过滤：客户端包含匹配，不分大小写，同时匹配中文名、键名、值。过滤时两个区都只留匹配项；有匹配项的分组一律展开显示（不受折叠状态影响），没有匹配项的分组隐藏；此时「全部展开 / 全部折叠」不可用。清空关键字后恢复之前的展开 / 折叠状态。
+- 展开状态是渲染层组件状态，不持久化；切换设备（serial 变化）时重置为默认状态——由设备详情页以 `:key="serial"` 重建组件完成；同一台设备点「重新读取」不重建，展开状态保留（v1.7 回写）。
+- 虚拟滚动：把「标题行 + 属性行」拍平成一个列表交给 `VirtualList`，行高一致（28 px），滚动容器高度不变（320 px；v1.5 界面重构时已由 360 px 调为 320 px，当时未回写，v1.6 核对时按现有实现补记）。
+- 空态：属性集合为空 →「未读取到属性」；有属性但关键字无匹配 →「没有匹配的系统属性」（v1.6 新增文案）；两种空态都渲染在列表区内、居中（v1.7 回写）。
+- 细节（v1.7 按实现回写）：「全部展开 / 全部折叠」在属性未读到、属性为空或过滤中时不可用；关键字每次变化后列表回到顶部；分组码不在字典 `property_group` 里的属性归入「其他」组显示，不从界面上丢掉；组内按键名排序用 `localeCompare`（字母序、不分大小写）；列表外框的高度由内容撑开，不写死。
+- 落点：复用组件 `components/SystemPropsList.vue`——props 收 `properties` 与关键字，关键字输入框仍由设备详情页放在卡头，展开状态在组件内；设备详情页只负责取数与卡头。
 
 **区块 C：接入操作（Card）**
 
 | 操作 | 显示条件 | Action | 反馈 |
 |------|---------|--------|------|
-| 切换到 TCP 端口… | transport=usb 且 state=device | 打开向导「无线（TCP 端口）」，预选本机 | 见 4.1 |
+| 切换到 TCP 端口… | transport=usb 且 state=device | 打开向导「TCP 端口」，预选本机 | 见 4.1 |
 | 断开无线设备 | transport=tcp | devices.disconnect | 见 4.1 |
 | 切回 USB | transport=tcp | devices.usb | 见 4.1 |
-| 添加无线设备… | 总可用 | 打开向导 | 见 4.1 |
+| 配对新设备… | 总可用 | 打开向导 | 见 4.1 |
 
-**区块 D：连接档案 / 区块 E：配对记录**：复用 4.1 的两张卡（同 Action）。
+v1.5 版式：区块 C 的按钮并入设备头卡，与「型号 + 序列号」同一行（「设备会先消失再出现」紧跟其下）；区块 A 两项一排；A → B → D 自上而下四块通栏——区块 D 是五列表，放进半宽栏会被挤碎。
+
+**区块 D：已配对设备**：复用 4.1 区块 B 的表格版 `PairedDevicesCard.vue`（同 Action）。
 
 ### 4.3 页面：截图与触控（`/console`）
 
@@ -390,7 +409,7 @@
 
 | 列 | 来源 | 组件 | 说明 |
 |----|------|------|------|
-| 应用名 | `AppInfo.name` | 文本 | v1 等于包名 |
+| 应用名 | `AppInfo.name` + 会话缓存的显示名 | 按钮（文本态） | 默认显示包名；点按后经 `ipc:apps.label` 获取显示名并替换（v1.8，见操作表「获取显示名」） |
 | 包名 | `AppInfo.package` | 等宽，可复制 | |
 | 版本 | `AppInfo.versionName`（`versionCode`） | 文本 | 任一为空显示「—」；partial 时提示 |
 | 系统 | `AppInfo.system` | Tag（「系统」/ 空） | |
@@ -400,6 +419,7 @@
 | 操作 | 按钮 | Action | 前置 / 禁用 | 进行中 | 成功 | 失败 |
 |------|------|--------|------------|--------|------|------|
 | 加载 / 切换范围 / 搜索 / 刷新 | — | apps.list `{ serial, scope, keyword }` | state=device | 表格加载态 | 列表更新 | APP_LIST_TIMEOUT →「读取应用列表超时，稍后重试或缩小范围」 |
+| 获取显示名 | 点按应用名列 | apps.label `{ serial, pkg }` | state=device | 该行名称列转圈 | 名称列显示显示名（title 为包名）；卸载确认与启动成功提示改用显示名 | APP_LABEL_NOT_FOUND →「应用不存在，刷新列表」；APP_LABEL_PARSE_FAILED →「无法解析显示名，继续用包名」；APP_LABEL_FAILED / TIMEOUT → 重试 |
 | 安装应用 | 安装应用 → `dialog.openFile`（multiple，filters [{ name: 'Android 安装包', extensions: ['apk'] }]）→ 确认框 | apps.install `{ serial, apkPaths, replace }` | 已选文件 | 确认框内列表逐个显示「安装中 <文件>（已用时 N 秒）」 | 「已安装 N 个应用」；自动刷新列表 | APP_INSTALL_LOCAL_NOT_FOUND →「找不到安装包：<path>」；APP_INSTALL_FAILED → 按 details.reason：「签名与已安装版本不一致，先卸载旧版」/「设备存储不足」/「安装包版本低于已安装版本」/ 其他显示 reason；APP_INSTALL_TIMEOUT →「安装超时，设备可能仍在安装，稍后刷新查看」 |
 | 启动 | 启动 | apps.start `{ serial, pkg }` | state=device | 行按钮转圈 | 「已启动 <name>」 | APP_START_NOT_FOUND →「应用未安装，刷新列表」；APP_START_NO_LAUNCHER → 弹窗「该应用没有入口界面。输入组件名（pkg/activity）启动」→ 确定后 apps.start `{ serial, pkg, component }`；APP_START_FAILED →「启动失败：<message>」 |
 | 停止 | 停止 | apps.stop | state=device | 转圈 | 「已停止」 | 设备通用错误 |
@@ -443,6 +463,8 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | 拉取 | 选中条目 → 拉取 → `dialog.openDirectory` | 逐项 files.pull `{ serial, remotePath: entry.path, localDir }` | 选中 ≥ 1 | 同上 | 「已拉取 N 项」 | FIL_LOCAL_UNWRITABLE →「本地目录不可写，换一个目录」；FIL_PULL_FAILED →「拉取失败：<message>」 |
 
 说明：v1 契约没有传输取消通道，队列不提供「取消」（见第 7 章待跟进）。
+
+v1.5 版式：队列是侧栏窄卡（380px），五列表放不下——每条传输一行紧凑块：方向 Tag + 来源文件名 + 字节 / 本地目录 ⇄ 设备目录（完整路径在 title）/ 细进度条 + 状态 Tag + 用时。没有进度事件：完成 = 满格绿、失败 = 满格红、进行中 = 流动的蓝色段，不画满格冒充进度。窗口 ≤ 1100px 时队列折到列表下方。
 
 ### 4.6 页面：终端（`/terminal`）
 
@@ -688,10 +710,13 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | 类别 | 落点 | 清单 |
 |------|------|------|
 | 视图 | `src/renderer/src/views/*.vue` | DevicesView、DeviceDetailView、ConsoleView、AppsView、FilesView、TerminalView、LogsView、ActivityView、McpView、SettingsView |
-| 布局 | `src/renderer/src/layouts/AppLayout.vue` | 侧栏 + 当前设备条 + `<router-view>` |
-| 复用组件 | `src/renderer/src/components/*.vue` | DeviceSidebar、CurrentDeviceBar、AddWirelessDialog、ProfilesCard、PairingsCard、ScreenshotCanvas、InputPanel、TransferQueue、TerminalOutput、LogcatFilterBar、ScreenshotWall、ImageViewer、EmptyState |
-| 状态 | `src/renderer/src/stores/*.ts` | env、devices、activity、profiles、terminal、logcat、transfers、mcp |
-| IPC 访问层 | `src/renderer/src/api/*.ts` | 按资源分文件（devices.ts、screen.ts、input.ts、apps.ts、files.ts、shell.ts、logcat.ts、mcp.ts、settings.ts、dialog.ts）；组件不直写 `window.adbdeck`（EW-05） |
+| 布局 | `src/renderer/src/layouts/AppLayout.vue` | 标题栏 + 侧栏 + 当前设备条 + `<router-view />`（v1.5） |
+| 复用组件 | `src/renderer/src/components/*.vue` | AppTitleBar（v1.5 新增）、DeviceSidebar、CurrentDeviceBar、DeviceGate、VirtualList、DictTag、PairDeviceDialog、PairedDevicesList、PairedDevicesCard、PairedDeviceEditDialog、QrCode、ScreenshotCanvas、InputPanel、TransferQueue、TerminalOutput、LogcatFilterBar、ScreenshotWall、ImageViewer、SystemPropsList（v1.6 新增）、EmptyState（v1.2 移除 AddWirelessDialog、ProfilesCard、PairingsCard） |
+| 状态 | `src/renderer/src/stores/*.ts` | env、devices、activity、pairedDevices、wizard、terminal、logcat、transfers、mcp（v1.2：profiles → pairedDevices） |
+| IPC 访问层 | `src/renderer/src/api/*.ts` | 按资源分文件（devices.ts、wireless.ts、pairedDevices.ts、screen.ts、input.ts、apps.ts、files.ts、shell.ts、logcat.ts、mcp.ts、settings.ts、dialog.ts）；组件不直写 `window.adbdeck`（EW-05） |
+| 共享规则 | `src/shared/wireless.ts` | 二维码名称的安全化与回退、在线判定、列表排序——主进程与渲染层共用一份（v1.3 补记） |
+| 主进程 | `src/main/services/discovery-registry.ts`、`src/main/ipc/wireless.ts`、`src/main/ipc/paired-devices.ts` | 进行中发现的取消登记；无线发现 / 二维码材料与已配对设备两组通道的 handler（v1.3 补记） |
+| 组件测试 | `src/renderer/src/stores/wizard.spec.ts`、`src/renderer/src/components/pairedDevices.spec.ts`、`src/renderer/src/components/appTitleBar.spec.ts`、`src/renderer/src/components/systemPropsList.spec.ts`、`src/renderer/src/views/index.spec.ts`、`test/ipc-handlers.test.ts` | 配对向导与已配对设备区（v1.3 补记）；标题栏字标与窗口标题联动（v1.5 补记）；系统属性列表的置顶、折叠、过滤、空态与换设备重置，设备详情页系统属性卡的按钮与重新读取，`ipc:devices.detail` 对 `label` / `group` 的透传（v1.7 补记） |
 | 字典 | `src/renderer/src/constants/dict.ts` | 由枚举池生成 |
 | 文案 | `src/renderer/src/locales/zh-CN.ts` | 全部用户可见文案 |
 | 路由 | `src/renderer/src/router/index.ts` | 第 5 章 |
@@ -710,6 +735,8 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | 运行中命令数 ≥ 4 | 禁用「运行」并提示 |
 | 日志会话运行中 | 显示「停止」，隐藏「开始」 |
 | 任一 invoke 进行中 | 触发控件 loading，重复触发禁用 |
+| 已配对设备 online=true | 「连接」改为「切换到该设备」（devices.select，不发 adb） |
+| 向导处于 waiting 时关闭 | 自动调用 wireless.discoverCancel；向导销毁时清空二维码材料 |
 
 ### 6.3 错误码 → 文案表（全局复用）
 
@@ -741,9 +768,8 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | CFG_STORE_CORRUPT（warning） | 配置文件损坏，已备份并重置为默认值 |
 | CFG_WRITE_FAILED | 未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试 |
 | CFG_WRITE_FAILED（切换当前设备，warning） | 已切换到该设备，但未能记住这次选择（配置文件写入失败），下次启动需要重新选择 |
-| CFG_PROFILE_ALIAS_DUPLICATE | 别名已存在，请换一个 |
 | CFG_PROFILE_VALIDATE_FAILED | 主机或端口格式不正确 |
-| CFG_PROFILE_NOT_FOUND / CFG_PAIRING_NOT_FOUND | 记录已不存在，列表已刷新 |
+| CFG_PROFILE_NOT_FOUND | 这台设备已从已配对设备中移除，列表已刷新 |
 | MCP_* | 见 4.9 |
 | SYS_ARG_INVALID | <details.message>（字段级提示） |
 | SYS_WRITE_FAILED | 保存失败，检查目标路径 |
@@ -755,7 +781,7 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 |------|------|------|
 | 成功 | 「已保存」「已断开 192.168.1.8:5555」「已安装 2 个应用」 | 「操作成功完成！」「太棒了」 |
 | 失败 | 「未找到 adb：请安装 platform-tools，或在设置中指定路径」 | 「发生错误」「出错了！！！」 |
-| 空态 | 「没有发现设备。用 USB 线连接手机并允许 USB 调试，或添加无线设备。」 | 「暂无数据」 |
+| 空态 | 「没有发现设备。用 USB 线连接手机并允许 USB 调试，或配对一台无线设备。」 | 「暂无数据」 |
 | 确认 | 「卸载 com.example.app？应用数据会一并删除」 | 「您确定要执行此操作吗？」 |
 
 ## 7. 交互确认（无人值守默认）与待复核
@@ -765,11 +791,11 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | # | 确认项 | 默认取值（依据） |
 |---|--------|-----------------|
 | 1 | 模块元信息 | 编码 device-console；App adbdeck-desktop；业务类型「工具型」（三类均不适用）；页面类型见 1.2 |
-| 2 | 查询条件 | 设备 / 档案 / 配对 / MCP 无筛选（PRD 6.1）；应用 scope + keyword；文件路径；日志 levelMin / tags / pid / keyword；活动流水来源 / 类型 / 设备 / 时间（客户端过滤）；属性关键字（客户端） |
+| 2 | 查询条件 | 设备 / 已配对设备 / MCP 无筛选（PRD 6.1）；应用 scope + keyword；文件路径；日志 levelMin / tags / pid / keyword；活动流水来源 / 类型 / 设备 / 时间（客户端过滤）；属性关键字（客户端；v1.6 匹配中文名 / 键名 / 值） |
 | 3 | 表格列 | 无业务编码列，不设 fixed-left 编码列；名称 → 分类 → 状态 → 数值 / 时间 → 操作（fixed right）；长列表虚拟滚动，不分页 |
 | 4 | operList | 不依赖后端 operList；按钮集合由前端维护，可见 / 禁用按 6.2 的状态规则；无权限 key |
-| 5 | 表单分组 | 字段 < 5 的表单用 Dialog（添加无线设备向导、连接档案、安装确认、指定组件、导出）；设置页为独立页面 4 张卡；按钮组合统一「确定 / 取消」，无「提交」 |
-| 6 | 详情 Card | 设备详情 5 张卡（概要 / 系统属性 / 接入操作 / 连接档案 / 配对记录）；子表列见 4.2 |
+| 5 | 表单分组 | 字段 < 5 的表单用 Dialog（配对新设备向导、编辑已配对设备、安装确认、指定组件、导出）；设置页为独立页面 4 张卡；按钮组合统一「确定 / 取消」，无「提交」 |
+| 6 | 详情 Card | 设备详情 4 张卡（概要 / 系统属性 / 接入操作 / 已配对设备；v1.2 合并原两张卡）；子表列见 4.2。v1.5：接入操作并入设备头卡，仍为 4 张卡（头卡 / 概要 / 系统属性 / 已配对设备） |
 | 7 | 页面类型覆盖 | code：截图与触控、终端、日志；hybrid：设备详情与连接、文件、活动流水；其余 config |
 | 栈规约默认 | 主题 / 语言 / 反馈 | 暗色优先无开关；简体中文；长耗时操作进行中 + 结果反馈（栈规约 §4） |
 
@@ -778,7 +804,13 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | # | 裁决 | 说明 |
 |---|------|------|
 | UI-1 | 侧栏即设备列表，未选设备时整页落地 `/devices` | 一屏一视图下避免重复两个设备列表页 |
-| UI-2 | 添加无线设备用 Dialog 向导（三种方式 Radio 切换，两步） | 字段 ≤ 4，Dialog 足够；进度由 `event.pairing` 驱动 |
+| UI-2 | 配对新设备用 Dialog 向导（四种方式 Radio 切换；配对码 / 二维码 / TCP 端口两步，已知地址一步） | v1.2 修订：v1.0 为三种方式两步。字段 ≤ 5，Dialog 足够；进度由 `event.pairing` 驱动 |
+| UI-12 | 侧栏常驻「已配对设备」区（v1.2 新增） | 重连一台配对过的设备是高频操作，不该藏在详情页卡片里；在线状态实时取设备列表，不存储 |
+| UI-13 | 配对并连接成功后自动保存为已配对设备，不弹确认、不给勾选框 | 用户反馈的核心诉求：配对过的设备应当自动记住连接地址；保存失败只 warning |
+| UI-14 | 二维码的名称可改；改后用同一密码重新拼 uri 并重新开始等待 | 名称会显示在手机「已配对设备」列表里；密码不变则不必重新取材料 |
+| UI-15 | 「已知地址」的连接方式按端口推断（5555 → TCP 端口，否则 → 配对），可用 Select 改 | 自动保存需要 connectionMode；推断规则覆盖绝大多数情况，免去用户选择 |
+| UI-16 | 系统属性卡：常见属性区默认展开、可折叠；其余 13 个分组默认全部折叠；卡头有「全部展开 / 全部折叠」 | 常见属性在一台手机上就有 40 多条，占三屏多，不可折叠会把分组压到很下面；其余默认折叠符合需求原文 |
+| UI-17 | 常见属性的中文名取核心返回的 `label`；分组标题的中文名取字典 `property_group` | `label` 要同时给 MCP 用，只能在核心（ADR-018）；分组标题是界面上的折叠文案，按 ADR-010 走字典 |
 | UI-3 | 截图与触控页接管当前设备的 MCP 来源截图 | 满足「活动流水驱动」；非当前设备只打圆点不打断 |
 | UI-4 | 滑动时长取实际拖拽毫秒（夹到 50–5 000） | 无独立输入框；需要精确时长可待后续版本加输入 |
 | UI-5 | 终端历史 / 活动流水 / 截图墙 / 命令输出缓冲均为渲染层会话内状态 | 与 IPC 文档 I-09 / I-10 一致 |
@@ -798,11 +830,11 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 | # | 自检项 | 核对方法 | 结果 | 证据 |
 |---|--------|---------|------|------|
 | PS-M1 | 章节结构完整 | 1 元信息（1.1–1.4）、2 Action 定义、3 字典 Key、4 页面规格（4.1–4.10）、5 路由、6 全局一致性（6.1–6.4）、7 交互确认与待复核、8 输出校验、9 更新记录 | ✅ | 本文目录 |
-| PS-M2 | Action ↔ IPC 通道一一对齐 | 47 个请求通道各出现 1 行；请求字段名集合与 IPC 契约「请求载荷」一致；响应类型（字段名集合 / 类型名 / 是否数组）一致；PageSpec 引用的通道均在契约中 | ✅ | 脚本 d4-check 51 项全过；变异测试（故意改错 1 个字段名 / 1 个响应类型 / 1 个通道名）全部被捕获 |
-| PS-M3 | 字典引用有定义 | 19 个 dictKey 均在枚举池 / 公共枚举中且标注来源池；8 个状态类字典的颜色映射覆盖全部 code | ✅ | 第 3 章；脚本核对 |
+| PS-M2 | Action ↔ IPC 通道一一对齐 | 48 个请求通道各出现 1 行；请求字段名集合与 IPC 契约「请求载荷」一致；响应类型（字段名集合 / 类型名 / 是否数组）一致；PageSpec 引用的通道均在契约中 | ✅ | 脚本核对 48/48（v1.2 增量：重新核对新增 8 个与改动 3 个 Action 的字段集；v1.0 时另有变异测试记录） |
+| PS-M3 | 字典引用有定义 | 21 个 dictKey（v1.6：+ property_group）均在枚举池 / 公共枚举中且标注来源池；9 个状态类字典的颜色映射覆盖全部 code | ✅ | 第 3 章；脚本核对 |
 | PS-M4 | 广播订阅齐全 | 事件订阅表与契约 8 个广播通道一一对应；截图页明示承接 MCP 来源截图（活动流水驱动）、本机截图与保存 | ✅ | 第 2 章事件表、4.3；脚本核对 |
-| PS-M5 | 页面要素齐全 | 10 页均有路由 / 视图 / 类型 / 空态 / 失败说明；路由表 10 个视图与 1.2 清单一一对应（12 条路由，path 无重复）；全部 47 个 Action 在页面规格中被引用 | ✅ | 脚本核对 |
-| PS-M6 | 占位符 / 更新记录 | 无占位符；第 9 章含 v1.0 initial 行且日期 ≤ 文档头 | ✅ | 脚本核对 |
+| PS-M5 | 页面要素齐全 | 10 页均有路由 / 视图 / 类型 / 空态 / 失败说明；路由表 10 个视图与 1.2 清单一一对应（12 条路由，path 无重复）；全部 48 个 Action 在页面规格中被引用 | ✅ | 脚本核对 |
+| PS-M6 | 占位符 / 更新记录 | 无占位符；第 9 章含 v1.0 initial 行与 v1.2 增量行，日期 ≤ 文档头（2026-12-09） | ✅ | 脚本核对 |
 
 ### 8.2 逐条核查（FX 按节 + CT 逐条）
 
@@ -810,18 +842,18 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 |------|------|------|
 | FX-001 ~ 005 模块元信息 | ✅ | 1.1 |
 | FX-006 ~ 016 Action 定义 | ✅ | 第 2 章：一通道一 Action，字段照抄契约，无臆造 |
-| FX-017 ~ 020 字典 Key 清单 | ✅ | 第 3 章：18 个 dictKey 标注来源池与颜色 |
+| FX-017 ~ 020 字典 Key 清单 | ✅ | 第 3 章：21 个 dictKey 标注来源池与颜色 |
 | FX-021 ~ 051 列表页 | ✅ / ⬚ | 查询条件、列、工具栏、行操作、空态齐备；分页 ⬚（不分页，PRD 6.1）；导出 ⬚（仅截图与片段导出） |
-| FX-052 ~ 112 表单页 | ✅ / ⬚ | 表单均为 Dialog（向导 / 档案 / 安装 / 指定组件 / 导出）与设置页卡片；字段来自请求载荷；分步表单的 generate-id / step_complete_status / 多路由 ⬚（工具形态，向导为前端两步） |
-| FX-113 ~ 121 详情页 | ✅ | 4.2 五张卡，数据源标注 |
+| FX-052 ~ 112 表单页 | ✅ / ⬚ | 表单均为 Dialog（配对向导 / 编辑已配对设备 / 安装 / 指定组件 / 导出）与设置页卡片；字段来自请求载荷；分步表单的 generate-id / step_complete_status / 多路由 ⬚（工具形态，向导为前端两步） |
+| FX-113 ~ 121 详情页 | ✅ | 4.2 四张卡，数据源标注 |
 | FX-122 ~ 125 路由定义 | ✅ | 第 5 章，路由 ↔ 视图 1:1，守卫规则明确 |
 | FX-126 ~ 137 全局一致性 | ✅ | 6.1 落点、6.2 可见性、6.3 错误文案、6.4 文案样例 |
 | FX-138 ~ 141 文档版本与变更记录 | ✅ | 头部属性表 + 第 9 章 |
-| CT-001 Action 路径 ↔ IPC 通道 | ✅ | 47/47 |
+| CT-001 Action 路径 ↔ IPC 通道 | ✅ | 48/48 |
 | CT-002 请求 / 响应字段 ↔ 页面字段 | ✅ | 字段表「来源」列只引用契约 data / 事件字段 |
 | CT-003 枚举值前后端一致 | ✅ | 字典由池生成 |
 | CT-004 所有 Action 有对应接口 | ✅ | 无契约外 Action |
-| CT-005 列表字段来源（listVO 等价） | ✅ | Device[] / AppInfo[] / FileEntry[] / ConnectionProfile[] / Pairing[] / McpRegistration[] |
+| CT-005 列表字段来源（listVO 等价） | ✅ | Device[] / AppInfo[] / FileEntry[] / PairedDeviceView[] / McpRegistration[] |
 | CT-006 表单字段来源（saveAO 等价） | ✅ | 各 Dialog 字段 = 请求载荷字段 |
 | CT-007 字典 Key ↔ 枚举类型 | ✅ | 第 3 章 |
 | CT-008 分步表单 generate-id / save-{business} | ⬚ | 无业务单据分步表单 |
@@ -832,3 +864,10 @@ partial 提示条（`AppListResult.partial=true`）：「部分应用的版本�
 |------|------|---------|---------|
 | v1.0 | 2026-12-01 | initial | 首次生成：10 个视图（侧栏 + 一屏一视图）PageSpec；Action 47 个（与 IPC 请求通道一一对应）+ 事件订阅 8 个；字典 Key 18 个；路由 12 条；交互确认默认 7 项 + 栈规约默认 3 项；待复核 11 项、契约缺口 2 项 |
 | v1.1 | 2026-12-01 | interface_changed / copy_changed | /fix（Gate 2 W-02 / W-08）：apps.list Action 去掉已移除的 `force` 字段，刷新按钮语义改为「每次向设备实读」；CFG_WRITE_FAILED 文案中性化，切换当前设备场景改用专属提示「已切换到该设备，但未能记住这次选择…」（6.4 错误码文案表 + 设置页失败处理） |
+| v1.2 | 2026-12-09 | page_changed / interface_changed / copy_changed | 无线接入重组（输入 = IPC 契约 v1.2、PRD v1.2、功能清单 40 菜单）：侧栏新增常驻「已配对设备」区（在线状态、一键连接、编辑 / 刷新端口 / 删除；4.1 区块 B），「添加无线设备」向导改为「配对新设备」四种方式（配对码 / 二维码 / TCP 端口 / 已知地址；配对后自动发现连接端口；连接成功自动保存；4.1 区块 C）；移除「连接档案」「配对记录」两卡（详情页 5 卡 → 4 卡）；Action 47 → 48（去 pairings.* / profiles.* 7 个，加 pair.prepare、wireless.discover / discoverCancel、pairedDevices.* 8 个）；event.pairing 补 waiting / discovering 与 method；字典 + pairing_method；store profiles → pairedDevices + wizard；组件落点、可见性规则、错误文案、交互裁决（UI-2 修订，新增 UI-12 ~ UI-15）同步 |
+| v1.3 | 2026-12-09 | copy_changed | 代码阶段回写（输入 = IPC 契约 v1.3）：1.3 写明「刷新端口」行状态由 `event.pairing` 的 discovering 驱动；6.1 补记共享规则 `shared/wireless.ts`、主进程 `discovery-registry.ts` 与两份组件测试的落点；二维码名称安全化后不含字母 / 数字时取 adbdeck |
+| v1.4 | 2026-12-09 | copy_changed | 真机测试回写：4.1「已知地址」的连接方式下方加说明行（两种方式的连接动作相同，区别只在手机那头是怎么开启无线连接的）；4.3 截图画布的图片尺寸显式钉在等比缩放后的渲染尺寸（原先按原图分辨率铺开，被容器裁掉右侧和下方） |
+| v1.5 | 2026-12-09 | page_changed | UI 重构回写（ADR-017，以 engine 工作台为蓝本）：新增通栏扁平标题栏（渲染层自绘 + 系统窗口控制钮，窗口标题随当前设备联动；1.2 结构图、6.1 落点）；设备详情的接入操作并入设备头卡、概要两项一排、四块通栏（4.2、7.1-6）；传输队列由五列表改为紧凑行（4.5 区块 B）；终端 / 日志长行不再折行（1.4 长列表）；文件页在窗口 ≤ 1100px 时队列折到列表下方；窗口最小 960 × 640 |
+| v1.6 | 2026-12-09 | page_changed / copy_changed | 系统属性人性化（输入 = D0 `d0-device-console-sysprops-2026-12-09.md`、IPC 契约 v1.4、MCP 契约 v1.5 的 3.4.4）：4.2 区块 B 改为「常见属性区 + 按分组折叠」——带中文名的常见属性置顶（顺序由核心排好），其余属性按 `property_group` 分组、默认折叠，标题显示中文名与条数，卡头新增「全部展开 / 全部折叠」；关键字同时匹配中文名、键名、值，有匹配的分组自动展开；新增空态文案「没有匹配的系统属性」；字典 + property_group（21 个）；新增复用组件 SystemPropsList；查询条件默认取值与待复核裁决（新增 UI-16 / UI-17）同步；另补记 v1.5 界面重构已把属性列表的滚动容器高度由 360 px 调为 320 px（当时未回写）。Action 与事件不变（48 / 8） |
+| v1.7 | 2026-12-10 | copy_changed | 4.2 区块 B 呈现规则 / 6.1 组件测试 | 代码阶段回写（Gate 2）：补记按实现定下的细节——换设备时页面以 `:key="serial"` 重建组件、同一台设备重新读取保留展开状态；两种空态渲染在列表区内；「全部展开 / 全部折叠」的不可用条件；关键字变化后回到顶部；未知分组码归「其他」；6.1 登记新增与改动的测试落点 |
+| v1.8 | 2026-12-10 | interface_changed / page_changed | 4.4 区块 A 应用名列 / 操作表 | 应用显示名按需（输入 = D0 `d0-device-console-applabel-2026-12-10.md`、IPC 契约 v1.5、MCP 契约 v1.8）：应用名列默认显示包名、点按经 apps.label 获取显示名并缓存（会话内存、换设备清空）；卸载确认与启动成功提示改用显示名；解析失败回退包名并提示 |

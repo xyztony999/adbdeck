@@ -17,7 +17,7 @@
 | code | label | 说明 |
 |------|-------|------|
 | usb | USB | 有线 |
-| wireless_pairing | 无线调试（配对码） | Android 11+：`adb pair` → `adb connect` |
+| wireless_pairing | 无线调试（配对） | Android 11+：配对码或二维码配对（`adb pair`）→ `adb connect`；两个端口不同，记录只存连接端口 |
 | wireless_tcpip | 无线（TCP 端口） | USB 接入后 `adb tcpip <port>` → `adb connect` |
 
 ## pairing_status — 配对流程状态
@@ -25,10 +25,26 @@
 | code | label | 说明 |
 |------|-------|------|
 | idle | 未开始 | — |
-| pairing | 配对中 | 已提交 ip:port + 配对码 |
+| waiting | 等待扫码 | 仅二维码方式：已展示二维码，正监听设备的配对服务；超时（120 s）/ 取消回 idle |
+| pairing | 配对中 | 已提交 ip:配对端口 + 配对码（或二维码密码） |
 | paired | 已配对 | adb 确认配对成功 |
+| discovering | 发现端口中 | 正经 mDNS 查找连接端口（≤ 5 s）；超时回 paired，由用户手填 |
 | connecting | 连接中 | 正在 connect |
-| failed | 失败 | 附原因：码错 / 超时 / 网段不通 |
+| failed | 失败 | 附原因：码错 / 超时 / 网段不通 / 未配对 |
+
+## pairing_method — 配对方式
+
+| code | label | 说明 |
+|------|-------|------|
+| code | 配对码 | 设备显示配对地址与六位码，本产品输入；开发者与 AI 代理可用 |
+| qr | 二维码 | 本产品展示二维码（`WIFI:T:ADB;S:名称;P:密码;;`），设备扫码后经 mDNS 取得配对地址；仅开发者 |
+
+## mdns_service_type — 无线调试服务类型（D3 v1.2 新登记）
+
+| code | label | 说明 |
+|------|-------|------|
+| pairing | 配对服务 | mDNS `_adb-tls-pairing._tcp.local.`；设备打开配对弹窗 / 扫码后广播；端口为配对端口，只用于 `adb pair` |
+| connect | 连接服务 | mDNS `_adb-tls-connect._tcp.local.`；设备开启无线调试时广播；端口为连接端口，用于 `adb connect` 与已配对设备 |
 
 ## command_status — 命令记录状态
 
@@ -128,7 +144,7 @@
 | code | label | 说明 |
 |------|-------|------|
 | pair | 配对 | adb pair |
-| connect | 连接 | adb connect（配对后连接 / 无线 TCP / 从档案连接共用） |
+| connect | 连接 | adb connect（配对后连接 / 无线 TCP / 已配对设备连接共用） |
 | disconnect | 断开 | adb disconnect |
 | tcpip | 切换端口 | adb tcpip |
 | usb | 切回 USB | adb usb |
@@ -159,3 +175,22 @@
 | host_exit | 宿主退出 | 桌面端 / MCP 服务退出 |
 | error | 错误 | 进程异常退出或启动失败 |
 
+## property_group — 系统属性分组（D3 v1.5 新登记）
+
+> 顺序即界面上的分组显示顺序。每条系统属性按键名归入且只归入一个分组，匹配规则见 MCP 契约 3.4.4。分类枚举，无流转。
+
+| code | label | 说明 |
+|------|-------|------|
+| build | 系统版本与构建 | Android 与各分区的版本、构建信息（`ro.build.*`、`*.build.*`） |
+| hardware | 硬件平台 | SoC、芯片平台代号、CPU 架构、图形驱动 |
+| product | 产品信息 | 型号、品牌、产品代号等 `ro.product.*` |
+| boot | 启动与安全 | 引导参数、启动校验、Bootloader 锁、调试开关、USB / adb 配置、SELinux |
+| storage | 存储与加密 | 挂载点、分区、卷、文件加密 |
+| services | 系统服务状态 | init 服务的运行状态等 |
+| network | 网络与通话 | 基带、SIM、运营商、Wi-Fi、蓝牙、NFC |
+| media | 多媒体与外设 | 音频、相机、显示与图形、触感、传感器 |
+| runtime | 运行时与兼容性 | ART / Dalvik 虚拟机、dex 编译、VNDK / Treble 兼容性 |
+| debug | 调试与日志 | 调试开关、日志标签级别 |
+| vendor | 厂商定制 | 厂商与 ODM 命名空间下的定制属性 |
+| config | 系统配置与状态 | 持久化设置与运行时状态（`persist.sys.*`、`sys.*`、DeviceConfig 等） |
+| other | 其他 | 以上规则都不命中的属性 |

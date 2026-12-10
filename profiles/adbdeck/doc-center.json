@@ -2,7 +2,7 @@
   "_generated": {
     "version": 3,
     "note": "本文件由 engine-gui 文档中心根据项目架构自动生成，可手工编辑（编辑后原样生效）；删除本文件后下次访问将按最新架构重新生成。",
-    "generatedAt": "2026-12-01T10:55:43.617Z",
+    "generatedAt": "2026-12-10T13:19:15.359Z",
     "generator": "engine-gui doc-center 生成器（/dc/api/domains · /api/projects/:id/funcview）"
   },
   "names-map": {},
@@ -69,13 +69,8 @@
             },
             {
               "code": "AGG-2",
-              "name": "连接档案",
-              "desc": "id、alias、host、port、connectionMode、lastConnectedAt"
-            },
-            {
-              "code": "AGG-3",
-              "name": "配对记录",
-              "desc": "id、host、port、alias、pairedAt"
+              "name": "已配对设备",
+              "desc": "id、alias、host、port、connectionMode、pairedAt?、lastConnectedAt?"
             }
           ],
           "upperRibs": [],
@@ -85,7 +80,7 @@
     },
     "domainDetails": {
       "设备控制台": {
-        "description": "设备发现与状态、两种无线接入（配对码 / adb tcpip）、截图与触控、应用、文件、命令、日志——全部 adb 能力的唯一实现与操作记录",
+        "description": "设备发现与状态、两种无线接入（配对码 / 二维码 / adb tcpip）与无线服务发现、截图与触控、应用、文件、命令、日志——全部 adb 能力的唯一实现与操作记录",
         "tablePrefix": "",
         "tableCount": 0,
         "aggregateRoot": "设备",
@@ -182,8 +177,16 @@
             "name": "配对流程",
             "table": "",
             "type": "entity",
-            "relation": "—（独立于设备创建；输出写回 设备 与 配对记录）",
+            "relation": "—（独立于设备创建；输出写回 设备 与 已配对设备）",
             "parent": null,
+            "condition": ""
+          },
+          {
+            "name": "mDNS 服务条目",
+            "table": "",
+            "type": "child",
+            "relation": "—（发现结果的瞬时值，不隶属任何聚合，不持久化）",
+            "parent": "任何聚合",
             "condition": ""
           }
         ]
@@ -221,7 +224,7 @@
         ]
       },
       "客户端配置": {
-        "description": "adb 路径、偏好、无线地址档案、配对元数据等用户配置的持久化",
+        "description": "adb 路径、偏好、配对过的无线设备的连接地址等用户配置的持久化",
         "tablePrefix": "",
         "tableCount": 0,
         "aggregateRoot": "客户端设置",
@@ -235,15 +238,7 @@
             "condition": ""
           },
           {
-            "name": "连接档案",
-            "table": "",
-            "type": "aggregate",
-            "relation": "",
-            "parent": null,
-            "condition": ""
-          },
-          {
-            "name": "配对记录",
+            "name": "已配对设备",
             "table": "",
             "type": "aggregate",
             "relation": "",

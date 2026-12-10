@@ -3,10 +3,10 @@
 | 属性 | 值 |
 |------|-----|
 | 模块 | device-console（domain: core） |
-| 版本 | v1.0 |
+| 版本 | v1.5 |
 | 状态 | 草稿 |
-| 最后更新 | 2026-12-01 |
-| 输入 | D1 三文档 `00-architecture/business-arch.md`、`application-arch.md`、`function-list.md`；D0 澄清报告 `{ws.reports}/d0-device-console-2026-12-01.md`；知识库 business-concepts / design-decisions / service-pool / architecture-choices；枚举池与公共枚举 |
+| 最后更新 | 2026-12-10 |
+| 输入 | D1 三文档 `00-architecture/business-arch.md`、`application-arch.md`、`function-list.md`（v1.3）；D0 澄清报告 `{ws.reports}/d0-device-console-2026-12-01.md`、增量 D0 `{ws.reports}/d0-device-console-wireless-2026-12-01.md` 与 `{ws.reports}/d0-device-console-sysprops-2026-12-09.md`；知识库 business-concepts / design-decisions / service-pool / architecture-choices；枚举池与公共枚举；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
 | 功能类型 | **工具**（执行型：输入参数 → 对设备执行 → 返回结果；无业务单据、无审批流、无权限矩阵） |
 | 领域模型 | `domain-model.md`（同目录，本 PRD 第 3 章为其摘要） |
 | 文档定位 | 说清每个功能「谁用、输入什么、怎么处理、输出什么、出错怎么办」，以及工具型产品的实际约束；接口路径、字段类型、错误码定稿、IPC 通道与 MCP 工具名在 D3 API 设计中定义，页面布局在 D4 交互设计中定义 |
@@ -52,8 +52,8 @@
 
 | 角色 | 类型 | 入口 | 职责 / 核心操作 | 能力边界 |
 |------|------|------|---------------|---------|
-| 开发者 | 人 | 桌面客户端（Electron） | 管理设备连接、看截图并点按滑动、安装 / 启停应用、推拉文件、跑 shell、看 logcat、一键注册 MCP、在活动流水查看两端操作 | 全部功能（核心 / 支撑 / 基础三域，39 项菜单） |
-| AI 编码代理 | 系统角色 | MCP 工具（被 ZCode / Cursor / Codex 作为子进程拉起，stdio） | 列设备、设备详情、两种无线接入、截图、点按 / 滑动、输入文字 / 按键、应用装卸启停、目录浏览 / 推拉、shell、日志读取 | 仅核心业务域 19 个子模块、24 项菜单；每次调用以 serial 显式指定目标；不能注册 MCP、不能改任何配置、不能查看活动流水（它是事件的来源，不是查看方） |
+| 开发者 | 人 | 桌面客户端（Electron） | 管理已配对设备（一键连接 / 改地址 / 刷新端口）、配对新设备（配对码 / 二维码）、看截图并点按滑动、安装 / 启停应用、推拉文件、跑 shell、看 logcat、一键注册 MCP、在活动流水查看两端操作 | 全部功能（核心 / 支撑 / 基础三域，40 项菜单） |
+| AI 编码代理 | 系统角色 | MCP 工具（被 ZCode / Cursor / Codex 作为子进程拉起，stdio） | 列设备、设备详情、两种无线接入、发现无线调试服务、截图、点按 / 滑动、输入文字 / 按键、应用装卸启停、目录浏览 / 推拉、shell、日志读取 | 仅核心业务域 20 个子模块、25 项菜单；每次调用以 serial 显式指定目标；不能注册 MCP、不能改任何配置、不能查看活动流水（它是事件的来源，不是查看方）；二维码配对需要人扫码，代理不可用 |
 
 **权限矩阵**：不适用。本产品是单机开发工具，没有登录、组织与角色授权；「谁能做什么」由入口决定（人在桌面端、代理在 MCP 工具面），两端能力边界见 `{ws.architecture}/function-list.md` 附录B。
 
@@ -64,7 +64,9 @@
 | # | 场景 | 角色 | 路径 |
 |---|------|------|------|
 | S1 | 首次使用，USB 真机 | 开发者 | 设置页看到自动探测到的 adb 路径与版本 → 插线 → 侧栏出现设备 → 点选为当前设备 → 控制台截图 → 在截图上点按 → 再截图确认 |
-| S2 | 无线调试（配对码） | 开发者 | 添加无线设备 → 输入设备上显示的配对地址与六位码 → 配对成功 → 输入连接地址 → 设备以无线方式上线 → 保存连接档案下次一键连接 |
+| S2 | 无线调试（配对码） | 开发者 | 配对新设备 → 配对码 → 输入设备上显示的配对地址与六位码 → 配对成功 → 自动发现连接端口（发现不到则手填）→ 设备以无线方式上线 → 自动保存为已配对设备 |
+| S2b | 无线调试（二维码） | 开发者 | 配对新设备 → 二维码 → 客户端展示二维码 → 设备上「无线调试 → 使用二维码配对设备」扫码 → 客户端发现配对服务并配对 → 自动发现连接端口 → 上线 → 自动保存为已配对设备 |
+| S2c | 重连已配对设备 | 开发者 | 侧栏「已配对设备」点击 → 以保存的地址连接（在线则直接切换为当前设备）；IP / 端口变了 → 「刷新端口」或编辑地址 → 再连 |
 | S3 | 无线 TCP（adb tcpip） | 开发者 | USB 接入并授权 → 切换到 TCP 端口 5555 → 等待设备重新出现 → 输入手机 IP 连接 → 拔线继续操作 |
 | S4 | 日常调试闭环 | 开发者 | 应用页安装 APK → 启动 → 日志页按包名进程过滤 → 终端页跑 `dumpsys` → 命令历史重跑 |
 | S5 | 代理参与调试 | AI 编码代理 + 开发者 | 开发者一键注册 MCP 到 ZCode → 代理会话列设备 → 截图（拿到 image）→ 点按 → 跑 shell → 开发者在活动流水中按来源 `mcp` 筛选看到代理的每一步与截图 |
@@ -75,13 +77,13 @@
 
 ### 3.1 领域对象清单
 
-与 `{kb.business-concepts}` 对象表一致（本阶段新增 3 个对象已回写：连接档案、配对流程、日志行）。详细分类（聚合根 / 实体 / 值对象 / 子流程）、字段与枚举见 `domain-model.md`。
+与 `{kb.business-concepts}` 对象表一致（v1.0 新增 连接档案 / 配对流程 / 日志行；v1.2 增量：配对记录 + 连接档案 合并为 已配对设备，新增 mDNS 服务条目，均已回写；v1.3 增量：设备属性加派生字段 label / group，已回写）。详细分类（聚合根 / 实体 / 值对象 / 子流程）、字段与枚举见 `domain-model.md`。
 
 | 对象 | 英文 | 业务域 | 一句话定义 | 关键字段 |
 |------|------|--------|-----------|---------|
 | 设备 | Device | 设备控制台 | 一台经 adb 可达的安卓设备，以序列号唯一标识；**聚合根** | serial、state、model、brand、transport、connectionMode |
 | 连接方式 | ConnectionMode | 设备控制台 | 设备接入途径（USB / 无线配对 / 无线 TCP） | mode、host、port |
-| 设备属性 | DeviceProperty | 设备控制台 | getprop 的键值对 | key、value |
+| 设备属性 | DeviceProperty | 设备控制台 | getprop 的键值对，附核心标注的中文名（仅常见属性）与所属分组 | key、value、label?、group |
 | 应用 | AppInfo | 设备控制台 | 设备上已安装的 APK | package、name、versionName、versionCode、system、enabled |
 | 文件条目 | FileEntry | 设备控制台 | 设备文件系统的一项 | path、name、size、isDir、mtime |
 | 截图 | Screenshot | 设备控制台 | 一次截图的 PNG 字节与元数据 | id、serial、width、height、bytes、takenAt、source、tookMs |
@@ -90,9 +92,9 @@
 | 命令记录 | CommandRecord | 设备控制台 | 一次 adb shell 命令的完整生命周期 | id、serial、argv、stdout、stderr、exitCode、startedAt、durationMs、status、source、truncated |
 | 日志会话 | LogcatSession | 设备控制台 | 一段实时 logcat 订阅 | id、serial、filters、startedAt、endedAt、endReason、droppedLines |
 | 日志行 | LogcatLine | 设备控制台 | logcat 输出的一行（值对象） | time、pid、level、tag、message |
-| 配对流程 | PairingFlow | 设备控制台（子流程） | 一次配对码无线接入的多步流程，独立于设备存在 | state、host、port、startedAt、error |
-| 配对记录 | Pairing | 客户端配置 | 一次配对的元数据；凭据由 adb 保存 | id、host、port、alias、pairedAt |
-| 连接档案 | ConnectionProfile | 客户端配置 | 用户保存的无线地址，可一键连接 | id、alias、host、port、connectionMode、lastConnectedAt |
+| 配对流程 | PairingFlow | 设备控制台（子流程） | 一次无线调试配对的多步流程（配对码或二维码 → 发现端口 → 连接），独立于设备存在 | method、state、host、port、startedAt、error |
+| mDNS 服务条目 | MdnsService | 设备控制台 | 一次无线服务发现得到的局域网无线调试服务（配对服务 / 连接服务）；值对象，不持久化 | name、serviceType、host、port |
+| 已配对设备 | PairedDevice | 客户端配置 | 与本机配对过（或经 TCP 端口接入过）的无线设备的连接地址记录；配对并连接成功自动写入，可编辑、一键连接；凭据由 adb 保存 | id、alias、host、port、connectionMode、pairedAt?、lastConnectedAt? |
 | 客户端设置 | ClientConfig | 客户端配置 | 客户端持久化设置 | adbPath、locale、lastSerial、hubPort、rememberLastDevice |
 | MCP 注册 | McpRegistration | MCP 接入 | 把 MCP 服务登记到某个 AI 编码工具配置的状态与结果 | tool、configPath、command、args、backupPath、backupAt、registeredAt、status、error |
 | 活动事件 | ActivityEvent | 活动追溯 | 任意来源的操作流水记录 | id、type、serial、source、at、payload |
@@ -102,7 +104,7 @@
 ```
 设备控制台（核心）                              客户端配置（独立）            支撑
 ┌─ 聚合：设备 Device ──────────────────┐
-│  嵌入  连接方式 ConnectionMode（值） │        配对记录 Pairing ───┐
+│  嵌入  连接方式 ConnectionMode（值） │   已配对设备 PairedDevice ──┐
 │  嵌入  设备属性 DeviceProperty（值） │                              │ 输出写入
 │  隶属  应用 AppInfo（实体）          │   配对流程 PairingFlow ──────┤
 │  隶属  文件条目 FileEntry（值）      │   （子流程，host:port 标识， │ 输出：设备以 tcp 上线
@@ -110,8 +112,8 @@
 │  隶属  输入事件 InputEvent（实体）───┼──────────────────────────────┼─▶ 活动追溯（截图墙）
 │  隶属  文件传输 FileTransfer（实体）─┼──────────────────────────────┼─▶
 │  隶属  命令记录 CommandRecord（实体）┼──────────────────────────────┼─▶ （载荷引用命令记录 id）
-│  隶属  日志会话 LogcatSession（实体）│   连接档案 ConnectionProfile │
-│         嵌入 日志行 LogcatLine（值） │   （触发 无线连接 → 设备）───┘
+│  隶属  日志会话 LogcatSession（实体）│   （配对流程输出写入；       │
+│         嵌入 日志行 LogcatLine（值） │     触发 无线连接 → 设备）───┘
 └─────────────────────────────────────┘   客户端设置 ClientConfig（lastSerial 弱引用 设备）
                                            MCP 注册 McpRegistration（独立，不被引用）
 ```
@@ -123,8 +125,9 @@
 | 设备 — 应用 / 文件条目 | 1 : N（值对象式列举） | 每次列举整体替换；应用按包名去重 |
 | 日志会话 — 日志行 | 1 : N（值对象） | 环形缓冲，超出丢最旧 |
 | 配对流程 — 设备 | 输出 → | 配对流程以 host:port 标识，成功后产出以 `host:port` 为 serial、transport=tcp 的设备 |
-| 配对流程 — 配对记录 | 输出 → | 配对成功后写入一条配对记录（客户端配置域） |
-| 连接档案 — 设备 | 触发 → | 从档案连接触发 `adb connect`，成功后设备上线 |
+| 配对流程 — 已配对设备 | 输出 → | 配对并连接成功后自动写入 / 更新一条已配对设备（按 host:port 去重；客户端配置域） |
+| 已配对设备 — 设备 | 触发 → | 从已配对设备连接触发 `adb connect`，成功后设备上线；在线与否按 host:port 是否等于在线 tcp 设备的 serial 实时判定 |
+| 配对流程 / 已配对设备 — mDNS 服务条目 | 读取 → | 配对后取连接端口、刷新端口时读取发现结果，不保存 |
 | 活动事件 — 设备 / 操作记录 | N : 1（ID 引用） | 事件只存 serial 与记录 id（截图 id、命令记录 id），不复制内容 |
 | MCP 注册 — 其他 | 无 | 叶子对象，不被任何流程引用 |
 | 客户端设置 — 设备 | 弱引用 | lastSerial 记忆上次设备，不保证在线 |
@@ -148,18 +151,27 @@ device / offline ──进入 recovery 模式──▶ recovery（Recovery）
 - `connecting` 是客户端 / UI 态，非 adb 原生状态，只在接入流程进行中出现于 UI，不写入任何从 adb 得到的列表快照
 - 进入 `offline` / `absent` / `unauthorized` 时：该设备上 running 的命令记录 → `failed`，日志会话 → 结束（endReason=device_lost）
 
-**配对流程状态** — 枚举池 `pairing_status`
+**配对流程状态** — 枚举池 `pairing_status`；配对方式 — 枚举池 `pairing_method`
 
 ```
+配对码方式：
 idle（未开始）──提交配对地址 + 配对码──▶ pairing（配对中）──adb 确认──▶ paired（已配对）
 pairing ──码错 / 超时 / 网段不通──▶ failed（失败，附原因）
-paired ──提交连接地址──▶ connecting（连接中）──设备上线──▶ 终态：设备 device（流程结束）
+
+二维码方式：
+idle ──展示二维码──▶ waiting（等待扫码，监听配对服务）──发现配对服务──▶ pairing ──adb 确认──▶ paired
+waiting ──超过 120 s / 用户取消──▶ idle（附提示）
+
+两种方式共用：
+paired ──自动发现──▶ discovering（发现连接端口中）──取到端口──▶ connecting（连接中）
+discovering ──5 s 内未发现──▶ paired（回退手填）
+paired ──手填连接地址──▶ connecting ──设备上线──▶ 终态：设备 device（流程结束，自动保存已配对设备）
 connecting ──连接失败 / 超时 / 未配对──▶ failed（附原因）
 failed ──重试──▶ idle（新建流程）
 ```
 
-- 同一时刻只允许一个配对流程进行中；配对码只在 `pairing` 阶段存在于内存，不进 argv、日志、活动事件与任何持久化
-- `paired` 到 `connecting` 之间允许用户在设备上重新查看连接端口，不设超时；`pairing` 超时 15 s，`connecting` 超时 15 s
+- 同一时刻只允许一个配对流程进行中；配对码 / 二维码密码只在 `waiting` / `pairing` 阶段存在于内存，不进 argv、日志、活动事件与任何持久化；二维码只在向导内展示
+- `paired` 到 `connecting` 之间允许用户在设备上重新查看连接端口，不设超时；`pairing` 超时 15 s，`connecting` 超时 15 s，`discovering` 窗口 5 s，`waiting` 上限 120 s
 
 **命令记录状态** — 枚举池 `command_status`
 
@@ -197,7 +209,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | input | 输入事件 | 点按 / 滑动 / 输入文字 / 按键 | inputId、type（tap / swipe / text / keyevent）、args 摘要 |
 | app | 应用操作 | 安装 / 卸载 / 启动 / 停止 | action、package、ok、message |
 | file | 文件传输 | 推送 / 拉取 | transferId、direction（`transfer_direction`）、local、remote、bytes、status |
-| connection | 连接变化 | 配对 / 无线连接 / tcpip / 断开 / 切回 USB / 从档案连接 | action、host、port、serial?、ok |
+| connection | 连接变化 | 配对 / 无线连接 / tcpip / 断开 / 切回 USB / 已配对设备连接 | action、host、port、serial?、ok |
 
 事件来源取枚举池 `activity_source`：`client`（客户端）/ `mcp`（MCP 代理）。
 
@@ -232,7 +244,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 #### 4.1.4 设备状态实时刷新（C-01-02）— 开发者
 
 - **输入**：订阅（桌面端主进程启动时成为首个订阅者；取消订阅）。
-- **处理**：核心懒启动**单个** `adb track-devices` 长驻进程（全局一个，不分设备），逐行解析 `serial state` 事件，与 adb-devices 的型号信息合并后以事件总线广播增量（added / removed / changed）；进程意外退出按退避重启（1 s、2 s、5 s、10 s、30 s 上限，连续失败 5 次暂停并广播「跟踪不可用」，环境检测通过后恢复）；最后一个订阅者离开后停止进程。生命周期与清理见 7.4。
+- **处理**：核心懒启动**单个** `adb track-devices` 长驻进程（全局一个，不分设备），按帧解析（每帧 = 当前完整设备列表，帧长 4 位十六进制、负载可能跨多行，按帧长拼回后逐行取 `serial state` 事件；经典格式无帧头时逐行处理），与 adb-devices 的型号信息合并后以事件总线广播增量（added / removed / changed）；进程意外退出按退避重启（1 s、2 s、5 s、10 s、30 s 上限，连续失败 5 次暂停并广播「跟踪不可用」，环境检测通过后恢复）；最后一个订阅者离开后停止进程。生命周期与清理见 7.4。
 - **输出**：设备变化事件 `{ kind: added | removed | changed, device }`；侧栏列表即时更新；未授权设备显示引导文案「请在设备上允许 USB 调试」。
 - **异常路径**：adb 不可用 → 不启动，列表状态为「未跟踪」，环境恢复后自动启动；解析失败的行忽略；重启期间列表以最近一次 adb-devices 结果显示并标注「正在重连跟踪」。
 
@@ -246,31 +258,33 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 #### 4.1.6 设备详情（C-01-04）— 开发者 / AI 编码代理
 
 - **输入**：serial。
-- **处理**：执行 adb-props（`adb -s <serial> shell getprop`），逐行解析 `[key]: [value]`（解析前归一 Windows 换行）→ 设备属性集合；提炼常用字段：型号（ro.product.model）、品牌（ro.product.brand）、Android 版本（ro.build.version.release）、SDK 级（ro.build.version.sdk）、分辨率（`wm size` 单独一次调用）。
-- **输出**：`{ 常用字段, properties: [{ key, value }] }`。
+- **处理**：执行 adb-props（`adb -s <serial> shell getprop`），逐行解析 `[key]: [value]`（解析前归一 Windows 换行）→ 设备属性集合；由共享核心按键名给每条属性标注两项派生信息：键命中常见属性清单的附中文名 label（其余不附），每条属性按键名归入一个分组 group（先匹配者优先）；提炼常用字段：型号（ro.product.model）、品牌（ro.product.brand）、Android 版本（ro.build.version.release）、SDK 级（ro.build.version.sdk）、分辨率（`wm size` 单独一次调用）。
+- **输出**：`{ 常用字段, properties: [{ key, value, label?, group }] }`；properties 里带中文名的常见属性在前（按清单顺序），其余保持设备返回顺序；MCP 工具返回时每项不带 `group`（D3）。
+- **标注规则**：属性集合以设备实际返回为准，缺失的常见属性不占位；原始键与值原样保留，中文名只是附加信息、不替代键名；常见属性是一份有界清单（AOSP 通用属性 + 主流厂商的 ROM 版本属性，登记在 MCP 契约），清单外的属性不翻译；每条属性恰属一个分组，分组集合见枚举池 `property_group`；标注只在共享核心做一次：桌面端用中文名与分组，MCP 工具返回时只保留中文名（D3）。
 - **异常路径**：设备离线 → `DEVICE_STATE_OFFLINE`；未授权 → `DEVICE_STATE_UNAUTHORIZED`；命令超过 5 s → `DEVICE_PROPS_TIMEOUT`；属性为空 → 返回空集合并提示「未读取到属性」。
 
 #### 4.1.7 无线调试配对（C-02-01）— 开发者 / AI 编码代理
 
-- **输入**：配对地址 host:port；六位配对码（数字字符串）。
-- **处理**：校验地址与配对码格式 → 若已有配对流程进行中则拒绝 → 新建配对流程（`idle` → `pairing`）→ 执行 adb-pair（`adb pair <host>:<port>`，配对码经 stdin 传入）→ 解析输出：「Successfully paired to」→ `paired`；「Failed:」→ `failed` 附原因 → 发布活动事件 `connection`（action=pair）。配对码不进 argv、不进日志、不进活动事件。
-- **输出**：配对流程 `{ state（pairing_status）, host, port, error? }`。
-- **异常路径**：地址格式错误 / 配对码非六位数字 → `DEVICE_PAIR_INVALID_ARG`，不发命令；「Failed: Wrong password」或配对码错误 → `DEVICE_PAIR_CODE_INVALID`「配对码错误，请核对设备上的六位码」；超过 15 s → `DEVICE_PAIR_TIMEOUT`；连接被拒或网段不通 → `DEVICE_PAIR_UNREACHABLE`「无法连接配对地址，请确认电脑与设备在同一 Wi-Fi、设备已开启无线调试」；已有流程进行中 → `DEVICE_PAIR_BUSY`。
+- **输入**：配对方式 `method`（枚举池 `pairing_method`）。配对码方式：配对地址 host:port + 六位配对码。二维码方式（仅开发者）：名称（默认电脑主机名，≤ 32 字符）；密码由客户端生成（六位数字）。
+- **处理**（配对码方式）：校验地址与配对码格式 → 若已有配对流程进行中则拒绝 → 新建配对流程（`idle` → `pairing`）→ 执行 adb-pair（`adb pair <host>:<port>`，配对码经 stdin 传入）→ 解析输出：「Successfully paired to」→ `paired`；「Failed:」→ `failed` 附原因 → 发布活动事件 `connection`（action=pair）。
+- **处理**（二维码方式）：生成名称与密码 → 渲染二维码 `WIFI:T:ADB;S:<名称>;P:<密码>;;`（只在向导内展示）→ 流程进入 `waiting`，同时经无线服务发现（4.1.9）监听 `_adb-tls-pairing._tcp` 服务（≤ 120 s，可取消）→ 发现首个配对服务后以其 host:port 与该密码执行 adb-pair → `paired` / `failed`；等待超时 → 回到 `idle` 并提示「未发现设备，请确认手机已扫码且与电脑在同一 Wi-Fi」。
+- **输出**：配对流程 `{ method, state（pairing_status）, host, port, error? }`；二维码方式另返回二维码内容供渲染。
+- **异常路径**：地址格式错误 / 配对码非六位数字 → `DEVICE_PAIR_INVALID_ARG`，不发命令；「Failed: Wrong password」或配对码错误 → `DEVICE_PAIR_CODE_INVALID`「配对码错误，请核对设备上的六位码」；超过 15 s → `DEVICE_PAIR_TIMEOUT`；连接被拒或网段不通 → `DEVICE_PAIR_UNREACHABLE`「无法连接配对地址，请确认电脑与设备在同一 Wi-Fi、设备已开启无线调试」；已有流程进行中 → `DEVICE_PAIR_BUSY`；等待扫码超时 → 不报错，回 `idle` 并附提示。配对码 / 密码不进 argv、不进日志、不进活动事件、不进任何持久化。
 
 #### 4.1.8 配对后连接（C-02-02）— 开发者 / AI 编码代理
 
-- **输入**：连接地址 host:port（端口与配对地址不同）；开发者可填别名。
-- **处理**：配对流程 `paired` → `connecting` → 执行 adb-connect（`adb connect <host>:<port>`）→ 解析「connected to」→ 等待以 `host:port` 为 serial、transport=tcp 的设备出现在列表（轮询 ≤ 5 s）→ 流程以设备 `device` 结束；开发者端：配对成功即可保存配对记录（host、port、alias、pairedAt），连接成功后可同时保存连接档案 → 活动事件 `connection`（action=connect）。
-- **输出**：连接结果与设备。
-- **异常路径**：「failed to connect」→ `DEVICE_CONNECT_FAILED`；超过 15 s → `DEVICE_CONNECT_TIMEOUT`；「failed to authenticate」（未配对）→ `DEVICE_CONNECT_UNPAIRED`「请先完成配对」；连接成功但设备 5 s 内未达 `device` 状态 → 返回成功并附提示「设备尚未上线，稍后自动刷新」；保存配对记录失败 → 不影响连接，提示未保存。
+- **输入**：连接地址 host:port（开发者端在配对流程内可省略，由自动发现预填）；别名可选。
+- **处理**：配对流程 `paired` → `discovering`：经无线服务发现（4.1.9）查找 `_adb-tls-connect._tcp` 服务（≤ 5 s），优先与配对 IP 相同者，取到则预填连接地址 → `connecting` → 执行 adb-connect（`adb connect <host>:<port>`）→ 解析「connected to」→ 等待以 `host:port` 为 serial、transport=tcp 的设备出现在列表（轮询 ≤ 5 s）→ 流程以设备 `device` 结束；开发者端：连接成功后**自动**保存已配对设备（alias 取设备型号，取不到则 host:port；host、port = 连接地址；connectionMode=wireless_pairing；pairedAt = 配对成功时间；同一 host:port 已存在则更新）→ 活动事件 `connection`（action=connect）。发现不到连接端口不失败：停在 `paired`，由用户手填地址后进入 `connecting`。
+- **输出**：连接结果与设备；开发者端另返回是否已保存已配对设备。
+- **异常路径**：「failed to connect」→ `DEVICE_CONNECT_FAILED`；超过 15 s → `DEVICE_CONNECT_TIMEOUT`；「failed to authenticate」（未配对）→ `DEVICE_CONNECT_UNPAIRED`「请先完成配对」；连接成功但设备 5 s 内未达 `device` 状态 → 返回成功并附提示「设备尚未上线，稍后自动刷新」；自动保存失败 → 不影响连接，提示未保存。
 
-#### 4.1.9 配对记录（C-02-03）— 开发者
+#### 4.1.9 无线服务发现（C-02-03）— 开发者 / AI 编码代理
 
-- **输入**：查看：无；删除：记录 id。
-- **处理**：读取 / 删除持久化的配对记录列表（客户端配置域，用户目录）。
-- **输出**：配对记录数组；删除结果。
-- **异常路径**：记录文件损坏 → `CONFIG_STORE_CORRUPT`，备份损坏文件后以空列表重建并提示；删除不存在的记录 → 幂等成功。
-- **规则**：删除记录只移除元数据，不取消设备侧配对（凭据由 adb 保存，ADR-006）。
+- **输入**：服务类型（`pairing` 配对服务 / `connect` 连接服务，或两者）；最长等待时长（默认 5 s；二维码配对场景 ≤ 120 s）；可取消。
+- **处理**：在共享核心内以 UDP 组播（`224.0.0.251:5353`，Node `dgram`）发送 mDNS PTR 查询，监听应答，解析 PTR / SRV / TXT / A 记录，按服务名去重；「等待首个」模式（二维码配对）首个结果到达即返回，「窗口」模式（取连接端口 / 刷新端口）窗口结束返回全部。不使用 `adb mdns services`（Windows 上 adb 的 mDNS 依赖 Apple Bonjour，普遍不可用）。
+- **输出**：mDNS 服务条目数组 `{ name, serviceType, host, port }`。
+- **异常路径**：套接字创建失败 / 组播加入失败（无网络、防火墙拦截）→ 返回空数组并附 `unavailable: true` 与提示「无法监听局域网发现服务，请手动输入地址」，不视为错误；用户取消 → 立即返回已发现的部分。
+- **规则**：发现是尽力而为，任何调用方都不得把「发现不到」当作失败；结果不持久化。
 
 #### 4.1.10 切换到 TCP 端口（C-03-01）— 开发者 / AI 编码代理
 
@@ -282,7 +296,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 #### 4.1.11 无线连接（C-03-02）— 开发者 / AI 编码代理
 
 - **输入**：host:port。
-- **处理**：执行 adb-connect → 解析结果 → 等待设备出现（≤ 5 s）；开发者端连接成功后可保存连接档案 → 活动事件 `connection`（action=connect）。
+- **处理**：执行 adb-connect → 解析结果 → 等待设备出现（≤ 5 s）；开发者端连接成功后可保存为已配对设备 → 活动事件 `connection`（action=connect）。
 - **输出**：连接结果与设备。
 - **异常路径**：地址格式错误 → `DEVICE_CONNECT_INVALID_ARG`；「failed to connect」→ `DEVICE_CONNECT_FAILED`；超过 15 s → `DEVICE_CONNECT_TIMEOUT`；「failed to authenticate」→ `DEVICE_CONNECT_UNPAIRED`。
 
@@ -293,20 +307,20 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 - **输出**：操作结果；列表刷新。
 - **异常路径**：断开未连接的地址 → adb 回复「not connected」→ 视为幂等成功；切回 USB 失败 → `DEVICE_USB_SWITCH_FAILED` 附输出。
 
-#### 4.1.13 连接档案（D-02-01）— 开发者
+#### 4.1.13 已配对设备（D-02-01）— 开发者
 
-- **输入**：新建 / 编辑：alias（必填，≤ 32 字符）、host、port（1–65535）、connectionMode（枚举池 `connection_mode` 的 wireless_pairing / wireless_tcpip）；删除：id。
-- **处理**：校验 → 持久化到客户端配置（用户目录）。
-- **输出**：连接档案数组。
-- **异常路径**：alias 已存在 → `PROFILE_ALIAS_DUPLICATE`「别名已存在，请换一个」；host 格式或端口越界 → `PROFILE_VALIDATE_FAILED`；档案不存在（编辑 / 删除）→ `PROFILE_NOT_FOUND`，刷新列表；文件损坏 → `CONFIG_STORE_CORRUPT`，同配对记录处理。
-- **规则**：档案是用户配置，不随设备状态变化；只允许两种无线连接方式。
+- **输入**：新建 / 编辑：id（编辑 / 删除时）、alias（可空，≤ 32 字符）、host、port（1–65535，**连接端口**）、connectionMode（枚举池 `connection_mode` 的 wireless_pairing / wireless_tcpip）；刷新端口：id。配对并连接成功后的自动写入不需要输入（见 4.1.8）。
+- **处理**：校验 → 持久化到客户端配置（用户目录，单文件列表）；「刷新端口」经无线服务发现（4.1.9）查找与该设备 host 相同的 `_adb-tls-connect._tcp` 服务，取到则回写 port 并返回新端口。
+- **输出**：已配对设备数组（含每台的在线状态：host:port 等于某在线 tcp 设备的 serial → 在线，否则离线；在线状态实时计算、不存储）；刷新端口结果。
+- **异常路径**：host 格式或端口越界 → `PROFILE_VALIDATE_FAILED`；设备不存在（编辑 / 删除）→ `PROFILE_NOT_FOUND`，刷新列表；文件损坏 → `CONFIG_STORE_CORRUPT`，备份损坏文件后以空列表重建并提示；刷新端口未发现 → 不报错，返回 `updated: false` 并提示「未发现设备，请确认设备已开启无线调试，或手动修改端口」。
+- **规则**：已配对设备是用户配置，不随设备状态变化；**只存连接地址**，配对端口与凭据永不持久化（凭据由 adb 保存，ADR-006）；别名不要求唯一，以 id 为键；删除记录只移除记录，不取消设备侧配对；同一 host:port 只保留一条（自动写入按 host:port 去重）。
 
-#### 4.1.14 从档案连接（D-02-02）— 开发者
+#### 4.1.14 连接已配对设备（D-02-02）— 开发者
 
-- **输入**：档案 id。
-- **处理**：读取档案 → 执行 adb-connect → 成功后更新 lastConnectedAt → 活动事件 `connection`（action=connect）。
-- **输出**：连接结果与更新后的档案。
-- **异常路径**：同 4.1.11；档案不存在 → `PROFILE_NOT_FOUND` 并刷新列表。
+- **输入**：已配对设备 id。
+- **处理**：读取记录 → 若该 host:port 已是在线设备则直接切换为当前设备、不发命令；否则执行 adb-connect → 成功后更新 lastConnectedAt → 活动事件 `connection`（action=connect）。
+- **输出**：连接结果与更新后的记录。
+- **异常路径**：同 4.1.11；记录不存在 → `PROFILE_NOT_FOUND` 并刷新列表；连接失败时提示「核对 IP 与端口是否变化，可刷新端口或编辑」。
 
 ### 4.2 设备操控
 
@@ -337,10 +351,10 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 #### 4.2.4 应用列表（C-05-01）— 开发者 / AI 编码代理
 
 - **输入**：serial；scope：third_party（默认）/ all；keyword（包名子串，可选）。
-- **处理**：执行 adb-pm（`pm list packages -3` 或 `pm list packages`，系统应用判定用 `pm list packages -s` 的集合）→ 对每个包执行 `dumpsys package <pkg>` 解析 versionName / versionCode / enabled（并发 4，整体上限 20 s）→ 应用列表（name v1 取包名）；列表结果 30 s 内复用，开发者页内刷新可强制。
-- **输出**：应用数组 `{ package, name, versionName, versionCode, system, enabled }` + `partial` 标记。
-- **异常路径**：设备离线 / 未授权 → 同上；整体超过 20 s → 返回已解析部分并 `partial=true`（`APP_LIST_PARTIAL`）；单包解析失败 → 该包版本字段为空但保留在列表。
-- **规则**：应用显示名（label）需 aapt 解析 APK，v1 不做，name 取包名（待复核 D2-9）。
+- **处理**：执行 adb-pm（`pm list packages -3` 或 `pm list packages`，系统应用判定用 `pm list packages -s` 的集合）→ 对每个包执行 `dumpsys package <pkg>` 解析 versionName / versionCode / enabled（并发 4，整体上限 20 s）→ 应用列表（name v1 取包名）；列表结果 30 s 内复用，开发者页内刷新可强制；另提供按需的单应用显示名解析（`core.apps.label`）：`pm path <pkg>` 取 base.apk → `adb pull` 到系统临时目录（用完即删）→ 解析 ZIP 中央目录与 AndroidManifest（AXML）取 label 属性——字面量直接返回，资源引用则解析 resources.arsc（默认配置，无默认取任意配置）→ 返回 `{ package, name }`（整体 30 s、APK 上限 300 MB）。
+- **输出**：应用数组 `{ package, name, versionName, versionCode, system, enabled }` + `partial` 标记；按需显示名返回 `{ package, name }`。
+- **异常路径**：设备离线 / 未授权 → 同上；整体超过 20 s → 返回已解析部分并 `partial=true`（`APP_LIST_PARTIAL`）；单包解析失败 → 该包版本字段为空但保留在列表；显示名：应用不存在 / 无 APK → APP_LABEL_NOT_FOUND，拉取失败 → APP_LABEL_FAILED，超上限 / 格式不合 / 解析不出 → APP_LABEL_PARSE_FAILED，超时 → APP_LABEL_TIMEOUT。
+- **规则**：应用列表的 name 取包名（D2-9）；显示名改为**按需单个**解析（D2-17）——用户点按行内入口后由核心解析（拉取 + 纯 JS ZIP/AXML/ARSC，不依赖 SDK build-tools），渲染层会话缓存、不持久化，解析失败回退包名并提示；不自动批量获取（D0 R-N1）。
 
 #### 4.2.5 安装应用 / 卸载应用（C-05-02）— 开发者 / AI 编码代理
 
@@ -465,6 +479,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 对接系统 | 标识（`{kb.service-pool}`） | 方向 | 方式 | 说明 |
 |---------|--------------------------|------|------|------|
 | adb 命令行 | adb-version / adb-devices / adb-track / adb-connect / adb-disconnect / adb-pair / adb-tcpip / adb-usb / adb-shell / adb-screencap / adb-input / adb-props / adb-pm / adb-install / adb-am / adb-files / adb-logcat | 出站 | 共享核心经执行器抽象 spawn；可注入 fake | 唯一的外部命令行依赖；二进制输出（截图、pull 的进度）与文本输出分开处理 |
+| mDNS 组播（无线服务发现） | mdns-query（v1.2 新增） | 出站查询 / 入站应答 | UDP `224.0.0.251:5353`，共享核心内以 Node `dgram` 自实现，套接字可注入 fake | 不依赖 `adb mdns services`；受防火墙 / 路由器隔离影响，发现不到回退手动输入 |
 | MCP stdio 传输 | mcp-stdio | 入站（AI 工具 → MCP 服务） | JSON-RPC 2.0 over stdin / stdout | stdout 只写协议流量，日志走 stderr |
 | 本地同步通道 | mcp-hub | 出站（MCP 服务 → 桌面端，尽力而为） | loopback WebSocket + token | 推送活动事件；连不上即跳过 |
 | AI 工具配置文件 | tool-zcode / tool-cursor / tool-codex | 读 / 写（仅一键注册） | 文件系统，写前备份 | ZCode 配置在 `mcp.servers`，schema 严格，只写 command / args |
@@ -473,8 +488,9 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 
 | 来源输出 | 目标对象 | 映射规则 |
 |---------|---------|---------|
-| `adb devices -l` 行：`serial state transport_id:N product:P model:M device:D` | 设备 | serial=第 1 列；state → `device_state`（adb 原生 device / offline / unauthorized / recovery 一一对应）；model=第 1 列之后 `model:` 字段；transport：serial 含 `:` → tcp，否则 usb；connectionMode：usb 设备 → usb；tcp 设备查配对记录 / 连接档案命中则取其 connectionMode，未命中默认 wireless_tcpip（待复核 D2-10） |
-| `adb shell getprop` 行：`[key]: [value]` | 设备属性 | 正则 `^\[(.+)\]: \[(.*)\]$`，CRLF 归一后解析；`wm size` 的 `Physical size: WxH` 作为分辨率 |
+| `adb devices -l` 行：`serial state transport_id:N product:P model:M device:D` | 设备 | serial=第 1 列；state → `device_state`（adb 原生 device / offline / unauthorized / recovery 一一对应）；model=第 1 列之后 `model:` 字段；transport：serial 含 `:` → tcp，否则 usb；connectionMode：usb 设备 → usb；tcp 设备查已配对设备命中则取其 connectionMode，未命中默认 wireless_tcpip（待复核 D2-10） |
+| `adb shell getprop` 行：`[key]: [value]` | 设备属性 | 正则 `^\[(.+)\]: \[(.*)\]$`，CRLF 归一后解析，值跨多行的属性从开头一行拼到以 `]` 收尾的行为止、换行原样保留（2026-12-10 代码阶段回写）；`wm size` 的 `Physical size: WxH` 作为分辨率；标注：key 命中常见属性清单 → label = 清单登记的中文名，否则无 label；group = 分组规则首个命中项的 code，都不命中为 `other`；输出顺序 = 常见属性在前（清单顺序），其余保持设备返回顺序 |
+| `pm path <pkg>` + `adb pull` base.apk | 应用显示名 | ZIP 中央目录 → AndroidManifest（AXML）的 label 属性（字面量或资源引用）→ resources.arsc 按默认配置解析字符串；APK 用完即删（2026-12-10 增量） |
 | `pm list packages` 行：`package:<pkg>` | 应用 | 包名集合；`-s` 集合内 → system=true；versionName / versionCode / enabled 取自 `dumpsys package <pkg>` 中 `versionName=` / `versionCode=` / `enabled=` 行；name=package（v1） |
 | `ls -la` 行：`drwxrwx--x 2 root sdcard 4096 2026-12-01 10:00 Name` | 文件条目 | 按空白切分前 7 段为固定列，第 8 段起整体为名称；首字符 `d` → isDir；size 为字节数（目录为 0 记录原值） |
 | `exec-out screencap -p` stdout（二进制） | 截图 | 以 Buffer 收集；校验 PNG 签名（`89 50 4E 47`）；宽高取 IHDR（偏移 16 / 20，大端 uint32）；元数据记录 tookMs |
@@ -484,6 +500,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | `logcat -v time` 行：`MM-DD HH:MM:SS.mmm PID L Tag: message` | 日志行 | 正则 `^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+([VDIWEF])\s+(.*?)\s*: (.*)$`；level → 公共枚举 `log_level` |
 | `adb pair` 输出 | 配对流程 | 含 `Successfully paired` → paired；含 `Failed` → failed（按文本细分原因码） |
 | `adb connect` 输出 | 配对流程 / 设备 | 含 `connected to` → 成功；含 `failed` → 失败原因 |
+| mDNS 应答（PTR / SRV / TXT / A） | mDNS 服务条目 | 服务类型 `_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp` → serviceType；port 取 SRV；host 取 A 记录，缺则取应答源地址；同一服务名多次应答去重；解析失败的报文丢弃不报错 |
 | `install / uninstall` 输出 | 执行结果 | `Success` → ok；`Failure [REASON]` → ok=false，REASON 映射为用户可读提示 |
 | ZCode / Cursor / Codex 配置文件 | MCP 注册 | 读取：定位条目并比对 command / args；写入：见 4.3.2 |
 
@@ -492,7 +509,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 操作 | 重复调用的结果 | 策略 |
 |------|--------------|------|
 | 一键注册（同一工具） | 条目被相同内容覆盖；每次生成新备份；状态 registered | 幂等 |
-| 无线连接 / 从档案连接（已连接） | adb 回复「already connected」→ 视为成功 | 幂等 |
+| 无线连接 / 连接已配对设备（已连接） | adb 回复「already connected」→ 视为成功；已配对设备已在线时不发命令直接切换 | 幂等 |
 | 断开（未连接） | adb 回复「not connected」→ 视为成功 | 幂等 |
 | 强制停止（未运行 / 未安装） | adb 静默成功 | 幂等 |
 | 安装（replace=true） | 覆盖安装，结果一致 | 幂等（数据保留） |
@@ -508,13 +525,14 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 列表 | 筛选维度 | 排序 / 分页 |
 |------|---------|------------|
 | 设备列表 | 无（显示全部在线设备） | 按 serial；不分页 |
+| 系统属性（设备详情） | 关键字（客户端，即时；匹配中文名、键名、值） | 带中文名的常见属性在前（清单顺序），其余按键名分组、组内按键名升序（界面排序）；不分页（千级以内） |
 | 应用列表 | scope（第三方 / 全部）、包名关键字 | 按包名；不分页（千级以内） |
 | 文件浏览 | 路径 | 按名称，目录优先 |
 | 命令历史 | 当前设备；会话内全部 | 按开始时间倒序；最多 200 条 |
 | 活动流水 | 来源、类型、设备、时间范围 | 按时间倒序；环形 2 000 条 |
 | 截图墙 | 来源（可选） | 按时间倒序；环形 200 张 |
 | 日志 | levelMin、tags、pid、keyword | 按时间正序追加；环形 5 000 行 |
-| 连接档案 / 配对记录 | 无 | 按别名 / 配对时间；不分页 |
+| 已配对设备 | 无 | 按最近连接时间倒序；不分页 |
 | 注册状态 | 无（三家全列） | 按工具固定顺序 |
 
 ### 6.2 导出（T5）
@@ -576,12 +594,12 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 |----|------|
 | 启动 | 桌面端冷启动到设备列表可见 ≤ 3 s（不含 adb server 首次启动）；MCP 服务启动到可响应 initialize ≤ 1 s |
 | 内存 | 桌面端空载 ≤ 300 MB；日志缓冲满载增量 ≤ 100 MB；截图墙 ≤ 100 MB |
-| 安全 | 同步通道只绑定 127.0.0.1 并校验 token（P-09）；配对码不落日志；命令以参数数组传递，不经宿主 shell 二次解释；渲染层无 Node（EC-01） |
-| 平台 | v1 仅验证 Windows（NSIS x64）；平台差异只在核心抽象层（P-07） |
-| 可测试性 | 全部能力可注入 fake 执行器；无真机可全绿（P-06） |
+| 安全 | 同步通道只绑定 127.0.0.1 并校验 token（P-09）；配对码与二维码密码不落日志、二维码不落盘；mDNS 只收发 5353 组播报文、不监听任何端口；命令以参数数组传递，不经宿主 shell 二次解释；渲染层无 Node（EC-01） |
+| 平台 | v1 仅验证 Windows（NSIS x64）；平台差异只在核心抽象层（P-07）；Windows 首次监听组播可能触发防火墙提示，属预期，向导给出说明 |
+| 可测试性 | 全部能力可注入 fake 执行器与 fake 套接字；无真机、无网络可全绿（P-06） |
 | 国际化 | 文案集中字典，v1 `zh-CN`（ADR-010） |
 | 可靠性 | adb 不可用、设备掉线、配置损坏等场景不崩溃，功能降级为错误提示 |
-| 依赖 | 共享核心零运行时依赖；新增运行时依赖须先落 ADR（P-10） |
+| 依赖 | 共享核心零运行时依赖；新增运行时依赖须先落 ADR（P-10）；渲染层二维码生成新增 `qrcode-generator`（零依赖，ADR-015） |
 
 ## 8. 异常场景与降级（N2）
 
@@ -604,6 +622,8 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 命令输出过大 | 截断至 1 MB 并标记 truncated |
 | 日志洪峰 | 丢最旧 + 显示丢弃计数（见 7.2） |
 | 配置文件损坏 | 备份损坏文件后以默认值重建并提示；一键注册遇到损坏文件拒绝写入 |
+| mDNS 发现不可用（防火墙 / 路由器隔离 / 无网络） | 返回空数组 + `unavailable`，向导回退手动输入地址；已配对设备「刷新端口」提示未发现；流程不中断 |
+| 二维码配对等待超时（120 s） | 回到向导起点并提示核对扫码与同一 Wi-Fi，可重试或改用配对码方式 |
 | 安装超时 | 提示「设备可能仍在安装」，不自动重试 |
 
 ## 9. 业务规则与校验（N3）
@@ -612,16 +632,16 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 
 | 规则 | 在本 PRD 的落点 |
 |------|---------------|
-| P-01 单一核心 | 第 5.1 节：全部 adb 调用经共享核心；两端只做参数校验 → 调核心 → 组装结果 |
+| P-01 单一核心 | 第 5.1 节：全部 adb 调用经共享核心；两端只做参数校验 → 调核心 → 组装结果；4.1.6 属性注释（常见属性中文名、分组）只在核心实现 |
 | P-02 MCP 可独立运行 | 4.2.1 / 4.2.10：同步通道推送失败静默；7.4 进程生命周期不依赖客户端 |
 | P-03 adb 是事实源 | 3.3 设备状态机；4.1.3 每次实时查询；4.4.1 只持久化用户配置 |
 | P-04 配置写入先备份 | 4.3.2 一键注册 |
 | P-05 截图与命令双投递 | 4.2.1 / 4.2.10 / 4.3.4 / 4.3.5 |
-| P-06 测试不碰真机 | 7.5 可测试性；7.4 fake 执行器 |
+| P-06 测试不碰真机 | 7.5 可测试性；7.4 fake 执行器；4.1.9 可注入套接字 |
 | P-07 平台差异留在核心 | 4.1.1 / 7.5 平台 |
 | P-08 v1 范围不蔓延 | 1.2 不做什么 |
 | P-09 本地通道安全 | 7.5 安全 |
-| P-10 依赖纪律 | 7.5 依赖 |
+| P-10 依赖纪律 | 7.5 依赖；4.1.7 二维码生成的依赖须先落 ADR |
 
 ### 9.2 输入校验清单
 
@@ -638,7 +658,9 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 命令 | 非空，≤ 4096 字符；timeoutMs 1 000–600 000 |
 | 本地路径 | 绝对路径；推送须存在，拉取目标目录须可写 |
 | APK | 存在、可读、扩展名 .apk |
-| 别名 | 非空，≤ 32 字符，档案内唯一 |
+| 别名 | ≤ 32 字符，可空（空则取设备型号或 host:port）；不要求唯一 |
+| 二维码名称 | ≤ 32 字符，默认电脑主机名 |
+| 发现等待时长 | 1–120 s；二维码配对固定上限 120 s |
 | 日志参数 | maxLines ≤ 1 000，durationMs ≤ 5 000，levelMin ∈ `log_level` |
 
 ## 10. 历史与追溯（N4）
@@ -648,13 +670,17 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | 活动流水 | 会话内环形 2 000 条 | 否 | 按来源 / 类型 / 设备 / 时间筛选；命令事件可查看详情 |
 | 截图墙 | 会话内环形 200 张 / 100 MB | 否 | 来源与时间标注；可保存到本地 |
 | 命令历史 | 会话内每设备 200 条 | 否 | 查看 / 重跑 |
-| 配对记录、连接档案 | 直到用户删除 | 是（用户目录） | 列表管理 |
+| 已配对设备 | 直到用户删除 | 是（用户目录） | 侧栏列表管理；只存连接地址 |
 | MCP 注册备份 | 每次注册生成一个，不自动清理 | 是（原文件旁） | 结果中显示备份路径，可手工恢复 |
 | 设备状态变化 | 仅实时 | 否 | 侧栏实时刷新（事实源 adb） |
 
 ## 11. PRD 完备性检查报告（D2-1）
 
 **检查时间**：2026-12-01　**功能类型**：工具（执行型）　**检查对象**：本文档 v1.0
+
+**v1.2 增量复核（2026-12-01）**：G1–G5 / T1–T9 / N1–N4 落点不变；对象数仍 17（去 配对记录 / 连接档案，增 已配对设备 / mDNS 服务条目）；状态机补 waiting / discovering 与 `pairing_method`；功能块数不变（4.1.9 由「配对记录」改为「无线服务发现」）；T6 新增 mDNS 组播对接、T7 新增 mDNS 应答映射、N2 新增两条降级、N3 别名规则放宽。结论不变：可进入 D3。
+
+**v1.3 增量复核（2026-12-09）**：G1–G5 / T1–T9 / N1–N4 落点不变；对象数仍 17（设备属性加派生字段 label / group，不新增对象）；功能块数不变；T4 查询表新增「系统属性（设备详情）」一行，T7 映射表补属性标注规则，N3 的 P-01 落点补属性注释。结论不变：可进入 D3。
 
 ### PRD 完备性检查 — 通过
 
@@ -697,7 +723,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | D2-1 | 7.1–7.3 的时延 / 吞吐 / 并发数字为设计目标 | 实现期用真机采样校准后回填；超时与上限值可直接作为实现约束 |
 | D2-2 | 命令记录 / 日志会话建模为域内实体（隶属设备）而非子流程 | 依据分册 G1：不可脱离设备创建；二者有状态机 / 生命周期但服务于设备 |
 | D2-3 | 配对流程建模为子流程；端口切换流程不设独立状态枚举 | 配对流程可在设备出现前独立创建且有 pairing_status；tcpip 流程过程态为过程数据，终态落 device_state |
-| D2-4 | 新增对象 连接档案 / 配对流程 / 日志行，客户端设置新增 rememberLastDevice | 已回写 `{kb.business-concepts}` |
+| D2-4 | 新增对象 连接档案 / 配对流程 / 日志行，客户端设置新增 rememberLastDevice（v1.2：连接档案已与配对记录合并为已配对设备，见 D2-15） | 已回写 `{kb.business-concepts}` |
 | D2-5 | 公共枚举新增 `android_keycode`（常用键） | Android 固定键码属系统级常量，已登记到 `{conv.common_enums}` |
 | D2-6 | 一键注册：配置文件不存在时不创建；条目只写 command（系统 Node 绝对路径）与 args（mcp.js 绝对路径） | 最小写入面，降低 ZCode 严格 schema 风险；Node 解析不到时提示安装 |
 | D2-7 | 有界读取与截断上限：代理日志 ≤ 1 000 行 / 5 s；命令输出 1 MB；历史 200 条；流水 2 000 条；截图墙 200 张 / 100 MB | 工具型产品的内存保护，可按校准调整 |
@@ -706,6 +732,11 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 | D2-10 | 设备 transport / connectionMode 推断规则 | serial 含 `:` → tcp；tcp 设备的 connectionMode 查记录，未命中默认 wireless_tcpip |
 | D2-11 | 权限矩阵不适用 | 工具型产品，以两端能力边界表替代 |
 | D2-12 | 日志过滤变更的实现方式（重启进程 / 热更新）留给 D3 | 不影响本 PRD 的输入 / 输出定义 |
+| D2-13 | 二维码配对按社区已验证的方式实现：PC 展示 `WIFI:T:ADB;S:<名称>;P:<密码>;;` → 设备「使用二维码配对设备」扫码 → 设备广播 `_adb-tls-pairing` → `adb pair <ip>:<port> <密码>`；未经本机真机验证 | 真机联调项（INDEX next）；若设备扫码后不广播或格式不符，降级配对码方式（已保留） |
+| D2-14 | 无线服务发现取连接端口时按 IP 匹配（与配对 IP 相同者优先），多个候选取第一个 | 同网段多台设备时可能取错；D4 提供手填兜底 |
+| D2-15 | 配对记录与连接档案合并为已配对设备；别名不再要求唯一（`PROFILE_ALIAS_DUPLICATE` 退役）；旧 `pairings.json` / `profiles.json` 不迁移 | 产品未发布、无存量用户；合并理由见 BA-5 撤销说明 |
+| D2-16 | 设备属性的中文名与分组建模为值对象的派生字段（label / group），由共享核心的常量表（常见属性清单、分组规则）按键名标注；不新建领域对象、不落盘；`device_get_props` 不为此新增参数，返回的属性只带中文名、不带分组（体量考虑，见 D3） | 标注是按键名的纯计算结果；常见属性清单里的厂商 ROM 版本属性键只在公开代码里有引用、未在对应厂商真机上验证（Gate 1 待复核）；全量翻译不可行，只翻译有界清单 |
+| D2-17 | 应用显示名按需单个解析（D0 R-N1 / R-N4）：核心拉取 base.apk 到临时目录并纯 JS 解析（不依赖 SDK build-tools），`apps.list` 不返回显示名、MCP 不新增工具，渲染层会话缓存、不持久化 | 全量解析两三百个应用首次要数分钟（用户已否决）；显示名随 APK 变化会过期（P-03 不持久化设备状态）；代理暂无需要 |
 
 ## 更新记录
 
@@ -713,3 +744,7 @@ failed ──修复后重新检测 / 重新注册──▶ missing | registered 
 |------|------|---------|
 | v1.0 | 2026-12-01 | 初始生成（D2，输入 = D1 三文档）：第 1–3 章目标 / 范围 / 角色 / 对象 / 状态机；第 4 章 33 个功能块（输入 / 处理 / 输出 / 异常路径）；第 5–6 章对接 / 映射 / 幂等 / 查询 / 导出；第 7 章工具型非功能约束（截图时延、logcat 背压、多设备并发、长驻进程生命周期）；第 8–10 章异常 / 规则 / 历史；第 11 章完备性检查通过；第 12 章 12 项待复核裁决 |
 | v1.1 | 2026-12-01 | /fix（Gate 2 W-03）：4.1.1 规则句明确 MCP 服务启动时同样先读客户端设置的 adbPath（`rule_changed`），与处理节的探测顺序一致 |
+| v1.2 | 2026-12-01 | 增量（输入 = D1 三文档 v1.2 + `{ws.reports}/d0-device-console-wireless-2026-12-01.md`）：无线接入重组为「已配对设备一键连接 / 配对新设备」——2.1 计数（开发者 40、代理 20 / 25）；2.2 场景 S2 改写、新增 S2b 二维码 / S2c 重连；3.1 配对记录 + 连接档案 → 已配对设备 PairedDevice，新增 mDNS 服务条目，配对流程加 method；3.2 关系表三行改写；3.3 配对流程状态机补 waiting / discovering 与二维码分支；4.1.7 补二维码方式、4.1.8 改为自动发现端口 + 自动保存、**4.1.9 配对记录 → 无线服务发现**、4.1.11 措辞、**4.1.13 / 4.1.14 → 已配对设备 / 连接已配对设备**；5.1 新增 mDNS 对接、5.2 新增 mDNS 应答映射并改 connectionMode 推断来源、5.3 幂等措辞；6.1 查询表；7.5 安全 / 平台 / 可测试性 / 依赖；8.2 两条降级；9.1 / 9.2 规则落点与校验；10 追溯表；11 增量复核结论；12 新增 D2-13 ~ D2-15 |
+| v1.3 | 2026-12-09 | 增量（输入 = D1 三文档 v1.3 + `{ws.reports}/d0-device-console-sysprops-2026-12-09.md`）：系统属性人性化——3.1 设备属性加派生字段 label? / group；**4.1.6** 处理节补核心的属性注释（键命中常见属性清单 → label；每条属性归入 property_group 的一个分组），输出改为 `properties: [{ key, value, label?, group }]`（常见属性在前），新增标注规则句；5.2 映射表补属性标注与输出顺序；6.1 查询表新增系统属性一行；9.1 P-01 落点补属性注释；11 增量复核结论；12 新增 D2-16；2026-12-10 代码阶段回写：5.2 的 getprop 解析补「值跨多行的属性按条拼接」（`parseGetprop` 修复，联调真机全量属性实为 1219 条） |
+| v1.4 | 2026-12-10 | rule_changed | 4.1.4 设备状态实时刷新的处理 | /fix 回写：track-devices 按帧解析——一帧 = 当前完整设备列表（负载跨多行时按帧长拼回），帧式与经典格式的探测与回退；MCP 契约同步为 v1.7 |
+| v1.5 | 2026-12-10 | 增量（输入 = `{ws.reports}/d0-device-console-applabel-2026-12-10.md`）：应用显示名按需——4.2.4 的处理 / 输出 / 异常路径 / 规则补 `core.apps.label`（pm path → 拉取 base.apk → ZIP/AXML/ARSC 解析），5.2 补映射行，新增裁决 D2-17（D2-9 的 name 取包名不变）；MCP 契约 v1.8、IPC 契约 v1.5、PageSpec v1.8、ADR-019 |

@@ -4,10 +4,10 @@
 |------|-----|
 | 模块 | device-console（domain: core） |
 | 文档类型 | API 设计（桌面端栈 electron-vue3 的 IPC 契约） |
-| 版本 | v1.0 |
+| 版本 | v1.5 |
 | 状态 | 草稿 |
-| 最后更新 | 2026-12-01 |
-| 输入 | PRD v1.0 与领域模型（`{ws.prd}/`）、D1 应用架构与功能清单、`device-console-mcp.md`（核心能力、错误码总表、通道事件）、桌面端栈规约 `{stack.specs}` §3 |
+| 最后更新 | 2026-12-10 |
+| 输入 | PRD v1.5 与领域模型 v1.3（`{ws.prd}/`）、D1 应用架构与功能清单 v1.4、`device-console-mcp.md` v1.8（核心能力、属性注释规则、错误码总表、通道事件）、桌面端栈规约 `{stack.specs}` §3；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
 | 覆盖范围 | `apps/desktop/src/main/`（IPC handler、配置存储、MCP 注册器、通道服务端、设置持久化）、`apps/desktop/src/preload/`（唯一桥）；渲染层只经 `src/renderer/src/api/` 调用桥 |
 | 功能类型 | 工具类（执行型）；无权限矩阵、无数据库；分册的业务系统条目按「工具」形态等价映射或标注「不适用 + 原因」（附录A.2） |
 
@@ -25,7 +25,7 @@
 |--------------------|---------|
 | 每个 IPC 通道的用途、方向、请求载荷、响应 `{ok, data\|error}`、副作用与广播事件 | 不定义页面布局、组件、路由（D4） |
 | 广播事件通道（主进程 → 渲染层）的载荷与节流规则 | 不定义核心能力签名（见 `device-console-mcp.md` 4.4.2） |
-| 桌面端承载的四个聚合根（客户端设置、连接档案、配对记录、MCP 注册）的字段、不变量与持久化文件布局 | 不定义 MCP 工具与通道帧（见 `device-console-mcp.md` 4.4.3 / 4.4.4） |
+| 桌面端承载的三个聚合根（客户端设置、已配对设备、MCP 注册）的字段、不变量与持久化文件布局（v1.2：原 连接档案 / 配对记录 合并为 已配对设备） | 不定义 MCP 工具与通道帧（见 `device-console-mcp.md` 4.4.3 / 4.4.4） |
 | MCP 注册器（工具适配器、备份 / 只增改 / 校验 / 回滚、TOML 子集解析器）与通道服务端的行为契约 | 不定义安装包目录结构（打包阶段决定） |
 | 唯一桥 `window.adbdeck` 的形状 | 不定义 Pinia store 结构（F 阶段） |
 
@@ -46,22 +46,25 @@
 | I-11 | Codex TOML | 仓内零依赖 **TOML 子集解析器**（只用于校验与定位）+ 文本块定点编辑 | 依赖树无 TOML 库；新增运行时依赖须先落 ADR（P-10）；定点编辑保留用户注释与格式（P-04「只增改本服务条目」） |
 | I-12 | 通道服务端 | `ws` 的 WebSocketServer 绑定 `127.0.0.1` 随机端口；token 随机；发现文件 `hub.json` | `ws` 已在 `apps/desktop` 锁定；P-09 / EC-04 |
 | I-13 | 混合模式声明 | **不适用** | 工具型产品：配置类对象由本模块独管，无自管 / 托管之分 |
+| I-14 | 已配对设备的存储 | 单文件 `paired-devices.json`；`ipc:pairedDevices.save` 是 upsert——无 id 且已有同 host:port 的记录时更新该条，否则新建；别名不要求唯一；只存连接地址，配对端口与凭据永不写入；旧 `profiles.json` / `pairings.json` 停止读取、不迁移 | v1.2：配对记录记的是一次性的配对端口、对重连无用；连接档案要额外勾选才生成。合并后配对并连接成功即可自动保存（PRD D2-15）。产品未发布、无存量用户，不值得写迁移 |
+| I-15 | 无线服务发现的 IPC 形态 | 长驻 invoke `ipc:wireless.discover`（最长 120 s）+ 独立取消通道 `ipc:wireless.discoverCancel({ id })`；进度经 `ipc:event.pairing` 广播 | Electron invoke 没有内建取消；二维码等待扫码需要「可取消的长等待」。发现失败不 reject（MCP 文档 D-12），渲染层据 `unavailable` / 空结果回退手填 |
+| I-16 | 二维码材料在主进程生成 | `ipc:pair.prepare` 返回 `{ name（电脑主机名）, password（6 位随机数字）, uri }`；渲染层只把 `uri` 渲染成二维码 | 主机名只有主进程能取；密码与名称只在一处生成，不落盘、不记日志；渲染层无 Node（EC-01） |
+| I-17 | 配对流程的编排位置 | 流程编排在渲染层（向导 store）逐步调用原子通道，主进程不设「一键配对」组合通道 | 与 v1.0 一致：每一步可独立测试、错误可定位到具体步骤；主进程通道保持单一职责 |
 
 ### 1.4 领域对象总览
 
 | 对象 | 角色 | 所属聚合根 | 承载 | 本文章节 |
 |------|------|-----------|------|---------|
 | 客户端设置 | 聚合根 | — | 桌面端 | 4.1.1 |
-| 连接档案 | 聚合根 | — | 桌面端 | 4.1.2 |
-| 配对记录 | 聚合根 | — | 桌面端 | 4.1.3 |
-| MCP 注册 | 聚合根 | — | 桌面端 | 4.1.4 / 4.2 / 4.3 |
-| 设备及其隶属对象、配对流程、活动事件 | 聚合根 / 实体 / 值对象 / 子流程 | 设备 | 核心（经 IPC 调用） | `device-console-mcp.md` 第 4 章 |
+| 已配对设备 | 聚合根 | — | 桌面端 | 4.1.2 |
+| MCP 注册 | 聚合根 | — | 桌面端 | 4.1.3 / 4.2 / 4.3 |
+| 设备及其隶属对象、配对流程、mDNS 服务条目、活动事件 | 聚合根 / 实体 / 值对象 / 子流程 | 设备 | 核心（经 IPC 调用） | `device-console-mcp.md` 第 4 章 |
 
 ### 1.5 上下文映射
 
 | 当前上下文 | 对方上下文 | 关系 | 映射模式 | 说明（业务语言） |
 |-----------|-----------|------|---------|-----------------|
-| 客户端配置 | 设备控制台 | 提供 adb 路径与连接档案；接收配对结果与上次连接时间 | 开放主机服务 | 配置经接口读写，不直接被设备控制台触碰 |
+| 客户端配置 | 设备控制台 | 提供 adb 路径；已配对设备触发连接并接收上次连接时间，刷新端口时读无线服务发现结果 | 开放主机服务 | 配置经接口读写，不直接被设备控制台触碰 |
 | MCP 接入 | AI 工具配置文件（外部） | 读 / 写 | 防腐层 | 每家工具一套表达；注册对象不含工具专有内容 |
 | 活动追溯 | 设备控制台 / MCP 服务 | 接收事件 | 发布语言 | 事件只带编号与摘要 |
 | 桌面端界面 | 设备控制台 | 调用 | 开放主机服务 | 界面是核心的调用方之一，不自带 adb 实现 |
@@ -75,8 +78,9 @@
 ```
 客户端设置（单例）──adbPath──▶ 设备控制台（核心实例的执行器路径）
 客户端设置.lastSerial ──弱引用──▶ 设备
-连接档案 ──从档案连接──▶ 设备控制台.core.devices.connect ──产出──▶ 设备
-配对记录 ◀──保存── 配对流程（核心 pair.start 的结果，由界面触发保存）
+已配对设备 ──连接已配对设备──▶ 设备控制台.core.devices.connect ──产出──▶ 设备
+已配对设备 ──刷新端口──▶ 设备控制台.core.wireless.discover ──读──▶ mDNS 服务条目
+配对流程 ──配对并连接成功（界面编排）──▶ ipc:pairedDevices.save（自动写入连接地址，不记配对端口）
 MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 活动事件 ◀── 通道服务端把 hub 帧转交主进程总线（ ipc:event.activity ）
 ```
@@ -85,18 +89,22 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 
 | # | 不变量 | 保证方式 |
 |---|--------|---------|
-| INV-08 | MCP 注册只在「配置中存在本服务条目且 command / args 与当前安装一致」时为 registered；不一致为 stale；无条目或文件不存在为 missing | `ipc:mcp.status` 的比对规则（4.1.4） |
+| INV-08 | MCP 注册只在「配置中存在本服务条目且 command / args 与当前安装一致」时为 registered；不一致为 stale；无条目或文件不存在为 missing | `ipc:mcp.status` 的比对规则（4.1.3） |
 | INV-09 | 注册器写入后文件必可被同一解析器解析，否则回滚到备份；写入前必有备份（文件原已存在时） | 4.3 注册子流程步骤 |
 | INV-10 | 配置文件写入原子（临时文件 + 重命名）；损坏文件先改名为 `.corrupt-<时间戳>` 再以默认值重建 | 配置存储（3.4.3） |
 | INV-11 | 通道只绑定回环地址；token 每次启动随机；校验失败立即关闭 | 通道服务端（3.4.5） |
 | INV-12 | 渲染层永远拿不到 token 与文件系统句柄；`ipc:hub.status` 不返回 token | I-01 / 3.4.5 |
+| INV-13 | 已配对设备只存连接地址：`paired-devices.json` 中不得出现配对端口、配对码或二维码密码；同一 host:port 至多一条 | `ipc:pairedDevices.save` 的 upsert 规则（I-14）；配对端口只在 `ipc:pair.start` 的单次调用载荷中存在 |
+| INV-14 | 无线服务发现的任何环境问题都不使 IPC 调用失败：至多返回 `unavailable: true` 或空列表 | `ipc:wireless.discover` 的错误映射（MCP 文档 D-12） |
 
 ### 2.3 跨聚合根编排
 
 | # | 编排 | 触发 | 步骤 | 失败处理 |
 |---|------|------|------|---------|
 | O-5 | 一键注册 | `ipc:mcp.register` | 对每个勾选工具：解析 Node → 定位配置 → 读取解析 → 备份 → 增改条目 → 校验 → 原子写入 → 复读校验 → 记录备份路径 | 任一步失败 → 回滚 → 该工具 failed + code；其他工具不受影响 |
-| O-6 | 从档案连接 | `ipc:profiles.connect` | 读取档案 → `core.devices.connect` → 成功更新 lastConnectedAt | 连接失败 → CFG 侧不更新；错误码透传 |
+| O-6 | 连接已配对设备 | `ipc:pairedDevices.connect` | 读取记录 → 若 host:port 已是 state=device 的设备则直接返回（不发 adb）→ 否则 `core.devices.connect` → 成功更新 lastConnectedAt | 连接失败 → CFG 侧不更新；错误码透传 |
+| O-6a | 刷新端口 | `ipc:pairedDevices.refreshPort` | 读取记录 → `core.wireless.discover({ services: ['connect'], timeoutMs: 5000 })` → 取 host 与记录相同的首个服务 → 回写 port | 发现不到 / 不可用 → `updated: false`，不报错；回写失败 → CFG_WRITE_FAILED |
+| O-6b | 二维码配对（渲染层编排） | 向导依次调用 `ipc:pair.prepare` → `ipc:wireless.discover({ id, services: ['pairing'], mode: 'first', timeoutMs: 120000 })` → `ipc:pair.start`（以发现的地址 + 密码）→ `ipc:wireless.discover({ services: ['connect'] })` → `ipc:devices.connect` → `ipc:pairedDevices.save` | 等待超时 / 取消 → 回到向导起点并提示；其余同 O-1（MCP 文档） |
 | O-7 | 环境变化恢复 | `ipc:env.setAdbPath` 或启动 | 结束会话 → 以新 adbPath 重建核心 → 环境探测 → 启动设备跟踪 → 广播 `ipc:event.env` | 探测失败 → 广播 env(ok=false)，界面引导到设置页 |
 | O-8 | 设备丢失清理 | `core.devices.track` removed / changed | 由核心内部完成（见 MCP 文档 O-2）；主进程只转发事件 | — |
 
@@ -164,25 +172,24 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 
 **角色定义**：开发者（人，桌面端）；AI 编码代理（只经 MCP 工具，不进入 IPC）；adb（外部系统）。
 
-**操作权限矩阵**：**不适用**——单机单用户工具，无登录与授权。等价物：渲染层可达的能力集合 = 本文 4.4.1 的 47 个请求通道；代理可达的能力集合 = MCP 文档的 22 个工具。**数据权限规则**：不适用（无租户 / 组织隔离）。**权限拒绝错误码**：不适用。
+**操作权限矩阵**：**不适用**——单机单用户工具，无登录与授权。等价物：渲染层可达的能力集合 = 本文 4.4.1 的 49 个请求通道；代理可达的能力集合 = MCP 文档的 23 个工具。**数据权限规则**：不适用（无租户 / 组织隔离）。**权限拒绝错误码**：不适用。
 
 ### 3.4 公共规范
 
 #### 3.4.1 枚举引用清单
 
-全部引用 `{conv.enum_pool}` 与 `{conv.common_enums}`，清单、来源与章节见 `device-console-mcp.md` 3.4.1；本文直接使用的有：`ai_tool`、`registration_status`、`connection_mode`、`pairing_status`、`device_state`、`device_change_kind`、`app_scope`、`app_action`、`connection_action`、`transfer_direction`、`transfer_status`、`logcat_end_reason`、`log_level`、`android_keycode`、`locale`、`config_format`、`output_stream`、`hub_close_code`、`platform`。
+全部引用 `{conv.enum_pool}` 与 `{conv.common_enums}`，清单、来源与章节见 `device-console-mcp.md` 3.4.1；本文直接使用的有：`ai_tool`、`registration_status`、`connection_mode`、`pairing_status`、`pairing_method`、`mdns_service_type`、`device_state`、`device_change_kind`、`app_scope`、`app_action`、`connection_action`、`transfer_direction`、`transfer_status`、`logcat_end_reason`、`log_level`、`android_keycode`、`locale`、`config_format`、`output_stream`、`hub_close_code`、`platform`。
 
 #### 3.4.2 错误码
 
-全局唯一表见 `device-console-mcp.md` 3.4.2（73 个）。IPC 侧特有（抛出层 desktop）：SCR_SAVE_FAILED、CFG_STORE_CORRUPT、CFG_WRITE_FAILED、CFG_PROFILE_VALIDATE_FAILED、CFG_PROFILE_ALIAS_DUPLICATE、CFG_PROFILE_NOT_FOUND、CFG_PAIRING_NOT_FOUND、MCP_CONFIG_UNREADABLE、MCP_CONFIG_INVALID、MCP_CONFIG_UNSUPPORTED、MCP_NODE_NOT_FOUND、MCP_BACKUP_FAILED、MCP_WRITE_FAILED、MCP_VALIDATION_FAILED、MCP_TOOL_UNKNOWN、HUB_TOKEN_REJECTED、HUB_FRAME_INVALID、SYS_WRITE_FAILED；其余由核心抛出并经 IPC 原样透传。
+全局唯一表见 `device-console-mcp.md` 3.4.2（73 个码位，其中 2 个 v1.2 起退役）。IPC 侧特有（抛出层 desktop）：SCR_SAVE_FAILED、CFG_STORE_CORRUPT、CFG_WRITE_FAILED、CFG_PROFILE_VALIDATE_FAILED、CFG_PROFILE_NOT_FOUND（v1.2 起语义为已配对设备记录）、MCP_CONFIG_UNREADABLE、MCP_CONFIG_INVALID、MCP_CONFIG_UNSUPPORTED、MCP_NODE_NOT_FOUND、MCP_BACKUP_FAILED、MCP_WRITE_FAILED、MCP_VALIDATION_FAILED、MCP_TOOL_UNKNOWN、HUB_TOKEN_REJECTED、HUB_FRAME_INVALID、SYS_WRITE_FAILED；其余由核心抛出并经 IPC 原样透传。**已退役不再抛出**：CFG_PROFILE_ALIAS_DUPLICATE（别名不唯一）、CFG_PAIRING_NOT_FOUND（配对记录并入已配对设备）。
 
 #### 3.4.3 配置项与持久化文件布局
 
 | 文件（用户目录 `{slots.config_dir_win}` / `{slots.config_dir_posix}`） | 内容 | 写入者 | 说明 |
 |------|------|-------|------|
 | settings.json | `ClientConfig` | 配置存储 | 单例；原子写 |
-| profiles.json | `ConnectionProfile[]` | 配置存储 | 原子写 |
-| pairings.json | `Pairing[]` | 配置存储 | 原子写；不含配对码 |
+| paired-devices.json | `PairedDevice[]` | 配置存储 | 原子写；只存连接地址，不含配对端口、配对码、二维码密码（INV-13）；v1.2 起取代 profiles.json / pairings.json（旧文件不再读取、不迁移） |
 | hub.json | `{ protocol: 1, port, token, pid, startedAt }` | 通道服务端 | 启动写、退出删；仅用户可读 |
 | `<文件>.corrupt-<yyyyMMddHHmmss>` | 损坏配置的副本 | 配置存储 | 解析失败时改名保存 |
 | `<AI 工具配置>.bak-<yyyyMMddHHmmss>` | 注册前的配置备份 | 注册器 | 位于原文件旁；不自动清理 |
@@ -190,8 +197,9 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | 常量 | 值 |
 |------|----|
 | 配置文件编码 | UTF-8，JSON 缩进 2 空格，末尾换行 |
-| 档案上限 | 别名 ≤ 32 字符；档案数量 ≤ 200 |
-| 配对记录上限 | ≤ 200 |
+| 已配对设备上限 | 别名 ≤ 32 字符（可空）；记录数量 ≤ 200（达到上限后再新建 → CFG_PROFILE_VALIDATE_FAILED） |
+| 无线服务发现窗口 | 默认 5 000 ms，范围 1–120 000 ms；二维码等待扫码固定 120 000 ms |
+| 二维码材料 | 名称 = 电脑主机名的 ASCII 安全形式（字母 / 数字 / `-` / `.`，≤ 32 字符，不含任何字母 / 数字时取 `adbdeck`——为空，或纯中文主机名得到的一串 `-`；渲染层改名时同样只允许这些字符）；密码 = 6 位随机数字；`uri = WIFI:T:ADB;S:<名称>;P:<密码>;;` |
 | 备份文件名时间戳 | 本地时间 `yyyyMMddHHmmss` |
 | 通道 token | 32 字节随机，base64url；端口 0（系统分配）或设置 hubPort |
 
@@ -249,30 +257,23 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 
 不变量：单例；写入原子（INV-10）；字段变更即时生效（adbPath 触发 O-7）。
 
-#### 4.1.2 聚合根：连接档案
+#### 4.1.2 聚合根：已配对设备
+
+v1.2 合并原「连接档案」与「配对记录」；`port` 固定表示**连接端口**。
 
 | 接口 | 字段 | 类型 | 枚举来源 | 说明 |
 |------|------|------|---------|------|
-| `ConnectionProfile` | id | string | — | `prf_` 前缀 |
-| | alias | string | — | 非空，≤ 32，唯一 |
-| | host / port | string / number | — | IPv4 或主机名；1–65535 |
+| `PairedDevice` | id | string | — | `prd_` 前缀 |
+| | alias | string \| null | — | ≤ 32，可空；**不要求唯一**（自动保存时同型号设备会撞名）；空则界面显示设备型号或 host:port |
+| | host / port | string / number | — | IPv4 或主机名；port 为连接端口，1–65535 |
 | | connectionMode | `connection_mode` 的 code | 枚举池 | 只允许 wireless_pairing / wireless_tcpip |
-| | lastConnectedAt | string \| null | — | 从档案连接成功时更新 |
+| | pairedAt | string \| null | — | 配对成功时间（wireless_tcpip 记录为 null） |
+| | lastConnectedAt | string \| null | — | 连接已配对设备成功时更新 |
+| `PairedDeviceView` | `PairedDevice` + online | boolean | — | 响应视图：host:port 等于某 state=device 的 tcp 设备的 serial → true；实时计算、不存储（ADR-003） |
 
-不变量：互不隶属；删除不级联设备。
+不变量：只存连接地址，配对端口 / 配对码 / 二维码密码永不写入（INV-13）；同一 host:port 至多一条；删除不级联设备、不取消设备侧配对（ADR-006）；与客户端设置互不隶属。
 
-#### 4.1.3 聚合根：配对记录
-
-| 接口 | 字段 | 类型 | 说明 |
-|------|------|------|------|
-| `Pairing` | id | string | `pai_` 前缀 |
-| | host / port | string / number | 配对地址 |
-| | alias | string \| null | 别名 |
-| | pairedAt | string | 配对成功时间 |
-
-不变量：只存元数据，凭据在 adb（ADR-006）；删除记录不取消设备侧配对。
-
-#### 4.1.4 聚合根：MCP 注册
+#### 4.1.3 聚合根：MCP 注册
 
 | 接口 | 字段 | 类型 | 枚举来源 | 说明 |
 |------|------|------|---------|------|
@@ -341,15 +342,15 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | 6 | 设备详情（C-01-04） | `ipc:devices.detail` | core.devices.detail | 开发者 |
 | 7 | 当前设备切换（C-01-03） | `ipc:devices.select` | 配置存储 | 开发者 |
 | 8 | 设备状态跟踪（C-01-02） | 广播 `ipc:event.devices` | core.devices.track | 开发者 |
-| 9 | 无线连接 / 配对后连接 / 从档案连接（C-03-02 / C-02-02 / D-02-02） | `ipc:devices.connect` / `ipc:profiles.connect` | core.devices.connect | 开发者 |
+| 9 | 无线连接 / 配对后连接 / 连接已配对设备（C-03-02 / C-02-02 / D-02-02） | `ipc:devices.connect` / `ipc:pairedDevices.connect` | core.devices.connect | 开发者 |
 | 10 | 断开 / 切回 USB（C-03-03） | `ipc:devices.disconnect` / `ipc:devices.usb` | core.devices.disconnect / usb | 开发者 |
 | 11 | 切换到 TCP 端口（C-03-01） | `ipc:devices.tcpip` | core.devices.tcpip | 开发者 |
-| 12 | 无线调试配对（C-02-01） | `ipc:pair.start` | core.pair.start | 开发者 |
-| 13 | 配对记录（C-02-03） | `ipc:pairings.list` / `save` / `delete` | 配置存储 | 开发者 |
-| 14 | 连接档案（D-02-01） | `ipc:profiles.list` / `save` / `delete` | 配置存储 | 开发者 |
+| 12 | 无线调试配对（C-02-01；配对码 / 二维码共用 `pair.start`） | `ipc:pair.start` / `ipc:pair.prepare` | core.pair.start / 主进程生成二维码材料 | 开发者 |
+| 13 | 无线服务发现（C-02-03，v1.2 新增） | `ipc:wireless.discover` / `ipc:wireless.discoverCancel` | core.wireless.discover | 开发者 |
+| 14 | 已配对设备 / 刷新端口（D-02-01 / D-02-02，v1.2 合并原 #13 配对记录与 #14 连接档案） | `ipc:pairedDevices.list` / `save` / `delete` / `refreshPort` / `connect` | 配置存储 + core.wireless.discover + core.devices.connect | 开发者 |
 | 15 | 截图 / 保存截图（C-04-01） | `ipc:screen.capture` / `ipc:screen.save` | core.screen.capture / 主进程写文件 | 开发者 |
 | 16 | 点按 / 滑动 / 输入文字 / 按键（C-04-02 / C-04-03） | `ipc:input.tap` / `swipe` / `text` / `key` | core.input.* | 开发者 |
-| 17 | 应用列表 / 安装 / 卸载 / 启动 / 停止（C-05-01 / C-05-02 / C-05-03） | `ipc:apps.list` / `install` / `uninstall` / `start` / `stop` | core.apps.* | 开发者 |
+| 17 | 应用列表 / 安装 / 卸载 / 启动 / 停止 / 显示名（C-05-01 / C-05-02 / C-05-03） | `ipc:apps.list` / `install` / `uninstall` / `start` / `stop` / `label` | core.apps.* | 开发者 |
 | 18 | 文件浏览 / 推送 / 拉取（C-06-01 / C-06-02 / C-06-03） | `ipc:files.list` / `push` / `pull` | core.files.* | 开发者 |
 | 19 | 命令执行 / 命令历史（C-07-01 / C-07-02） | `ipc:shell.run` / `ipc:shell.cancel` + 广播 `ipc:event.command`（命令历史为渲染层对该事件的会话内视图，I-09） | core.shell.run / cancel | 开发者 |
 | 20 | 实时日志 / 日志过滤（C-08-01 / C-08-02） | `ipc:logcat.start` / `updateFilters` / `stop` + 广播 `ipc:event.logcat` | core.logcat.* | 开发者 |
@@ -416,7 +417,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 - **用途**：设备详情。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：serial: string。
-- **响应**：`data: DeviceDetail`。
+- **响应**：`data: DeviceDetail`；`properties` 每项为 `{ key, value, label?, group }`（v1.4 起随核心的属性注释规则扩展：常见属性带中文名 `label` 并排在最前，每项带分组 `group`，枚举池 `property_group`；清单与规则见 MCP 契约 3.4.4）。通道名、请求载荷与既有字段不变。
 - **副作用**：`core.devices.detail`。
 - **错误**：DEV_PROPS_TIMEOUT；设备通用错误。
 
@@ -429,11 +430,11 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 - **错误**：CFG_WRITE_FAILED。
 
 ##### ipc:devices.connect
-- **用途**：无线连接 / 配对后连接。
+- **用途**：无线连接 / 配对后连接（配对流程第二步；TCP 端口向导第二步与「已知地址直连」也用本通道）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：host: string；port: number。
 - **响应**：`data: ConnectResult`。
-- **副作用**：`core.devices.connect`；广播 `ipc:event.pairing`（connecting → device \| failed）与活动事件。
+- **副作用**：`core.devices.connect`；广播 `ipc:event.pairing`（connecting，失败时 failed；连接成功不发终态事件——`pairing_status` 没有 `device` 码位，`device` 是流程终点，调用方以 invoke 的返回推进）与活动事件。
 - **错误**：DEV_CONNECT_*；SYS_ARG_INVALID。
 
 ##### ipc:devices.disconnect
@@ -461,65 +462,76 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 - **错误**：DEV_USB_SWITCH_FAILED。
 
 ##### ipc:pair.start
-- **用途**：无线调试配对。
+- **用途**：无线调试配对（配对码方式与二维码方式共用：二维码方式以发现的配对地址 + 二维码密码调用）。
 - **方向**：renderer → main（invoke）
-- **请求载荷**：host: string；port: number；code: string（6 位数字；只在本次调用内存中存在）。
+- **请求载荷**：host: string；port: number（配对端口）；code: string（6 位数字；配对码或二维码密码；只在本次调用内存中存在）。
 - **响应**：`data: PairResult`。
-- **副作用**：`core.pair.start`；广播 `ipc:event.pairing`（pairing → paired \| failed）；活动事件 connection(pair)。
+- **副作用**：`core.pair.start`；广播 `ipc:event.pairing`（pairing → paired \| failed；不带 `method`——载荷里没有配对方式，主进程无从得知，界面上的方式标签由向导 store 提供）；活动事件 connection(pair)。
 - **错误**：DEV_PAIR_*。
 
-##### ipc:pairings.list
-- **用途**：配对记录列表（对象：配对记录）。
+##### ipc:pair.prepare
+- **用途**：二维码配对的准备材料（v1.2 新增，I-16）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：无。
-- **响应**：`data: Pairing[]`；`warning?: CFG_STORE_CORRUPT`。
-- **副作用**：读 pairings.json；不广播。
+- **响应**：`data: { name: string; password: string; uri: string }`——name = 电脑主机名经 ASCII 安全化（只保留字母 / 数字 / `-` / `.`，其余字符替换为 `-`；Windows 主机名常含中文，而 `WIFI:T:ADB` 的 `S:` 段不做转义，非 ASCII 可能让手机扫码后解析失败），≤ 32 字符，不含任何字母 / 数字时取 `'adbdeck'`；password = 6 位随机数字；`uri = WIFI:T:ADB;S:<name>;P:<password>;;`。
+- **副作用**：无（不落盘、不记日志、不广播）。
+- **错误**：无（主机名取不到或安全化后不含字母 / 数字时 name 取 `'adbdeck'`）。
 
-##### ipc:pairings.save
-- **用途**：保存一条配对记录（配对成功后由界面触发）。
+##### ipc:wireless.discover
+- **用途**：无线服务发现（C-02-03，v1.2 新增）：二维码配对时等待设备广播配对服务；配对后取连接端口；已配对设备刷新端口（后者经 `ipc:pairedDevices.refreshPort`）。
+- **方向**：renderer → main（invoke，长驻调用，最长 120 s）
+- **请求载荷**：id: string（调用方生成的本次发现标识，用于取消）；services?: `mdns_service_type` code 数组（默认 `['pairing', 'connect']`；空数组非法）；timeoutMs?: number（1–120 000，默认 5 000）；mode?: `'window'` \| `'first'`（默认 `window`）。
+- **响应**：`data: DiscoverResult`（MCP 文档 4.4.2 `core.wireless.discover`）。
+- **副作用**：`core.wireless.discover`；开始时广播一次 `ipc:event.pairing` 作进度（`services` 为 `['pairing']` 且 `mode = 'first'` → `state = 'waiting'`、`method = 'qr'`；否则 `state = 'discovering'`）；结束不广播终态，由调用方推进步骤；不产生活动事件；返回 / 取消后套接字已关闭。
+- **错误**：SYS_ARG_INVALID。环境不可用**不报错**：`unavailable: true`（INV-14）。
+
+##### ipc:wireless.discoverCancel
+- **用途**：取消进行中的无线服务发现（关闭向导、用户点击取消）。
 - **方向**：renderer → main（invoke）
-- **请求载荷**：host: string；port: number；alias?: string。
-- **响应**：`data: Pairing`。
-- **副作用**：写 pairings.json（原子）；不广播。
-- **错误**：SYS_ARG_INVALID；CFG_WRITE_FAILED。
+- **请求载荷**：id: string。
+- **响应**：`data: { cancelled: boolean }`（无匹配的进行中发现时 false，幂等）。
+- **副作用**：使对应的 `ipc:wireless.discover` 以已发现的部分立即 resolve。
+- **错误**：无。
 
-##### ipc:pairings.delete
-- **用途**：删除一条配对记录（不取消设备侧配对）。
+##### ipc:pairedDevices.list
+- **用途**：已配对设备列表（对象：已配对设备；侧栏常驻区）。
+- **方向**：renderer → main（invoke）
+- **请求载荷**：无。
+- **响应**：`data: PairedDeviceView[]`（按 lastConnectedAt 倒序，null 在后）；`warning?: CFG_STORE_CORRUPT`。
+- **副作用**：读 paired-devices.json；`online` 按 `core.devices.list()` 当前列表计算；不广播。
+- **错误**：无（文件损坏 → warning + 空列表）。
+
+##### ipc:pairedDevices.save
+- **用途**：新建或编辑已配对设备；配对并连接成功后的自动保存也走本通道（upsert，I-14）。
+- **方向**：renderer → main（invoke）
+- **请求载荷**：id?: string；alias?: string（≤ 32，可空）；host: string；port: number（连接端口）；connectionMode: `connection_mode` code（只允许 wireless_pairing / wireless_tcpip）；pairedAt?: string。
+- **响应**：`data: PairedDevice`。
+- **副作用**：写 paired-devices.json（原子）；不广播（渲染层保存后重新 `list` 或就地更新）。
+- **规则**：有 id → 更新该条（不存在 → CFG_PROFILE_NOT_FOUND）；无 id → 已有同 host:port 的记录则更新它，否则新建（`prd_` 前缀）；未传 pairedAt 时保留原值；编辑时把地址改成另一条记录的地址 → CFG_PROFILE_VALIDATE_FAILED（`details.reason = 'address_in_use'`）；记录数量达到上限 200 时再新建 → CFG_PROFILE_VALIDATE_FAILED。
+- **错误**：CFG_PROFILE_VALIDATE_FAILED（host / port / connectionMode 取值非法、地址与另一条记录相同、达到数量上限；`details.field` 指出字段）；CFG_PROFILE_NOT_FOUND；CFG_WRITE_FAILED；SYS_ARG_INVALID（载荷缺字段或类型不对）。
+
+##### ipc:pairedDevices.delete
+- **用途**：删除一台已配对设备（不取消设备侧配对）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：id: string。
 - **响应**：`data: void`。
-- **副作用**：写 pairings.json；不广播。
-- **错误**：CFG_PAIRING_NOT_FOUND（已不存在时幂等成功不报错）。
+- **副作用**：写 paired-devices.json；不广播。
+- **错误**：CFG_WRITE_FAILED（已不存在时幂等成功不报错）。
 
-##### ipc:profiles.list
-- **用途**：连接档案列表（对象：连接档案）。
-- **方向**：renderer → main（invoke）
-- **请求载荷**：无。
-- **响应**：`data: ConnectionProfile[]`；`warning?: CFG_STORE_CORRUPT`。
-- **副作用**：读 profiles.json；不广播。
-
-##### ipc:profiles.save
-- **用途**：新建或编辑连接档案。
-- **方向**：renderer → main（invoke）
-- **请求载荷**：id?: string（无 id 为新建）；alias: string；host: string；port: number；connectionMode: `connection_mode` code（只允许 wireless_pairing / wireless_tcpip）。
-- **响应**：`data: ConnectionProfile`。
-- **副作用**：写 profiles.json（原子）；不广播。
-- **错误**：CFG_PROFILE_VALIDATE_FAILED；CFG_PROFILE_ALIAS_DUPLICATE；CFG_PROFILE_NOT_FOUND（编辑不存在）；CFG_WRITE_FAILED。
-
-##### ipc:profiles.delete
-- **用途**：删除连接档案。
+##### ipc:pairedDevices.refreshPort
+- **用途**：刷新连接端口——经无线服务发现查找该设备 IP 当前的连接服务并回写 port（PRD 4.1.13）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：id: string。
-- **响应**：`data: void`。
-- **副作用**：写 profiles.json；不广播。
-- **错误**：CFG_PROFILE_NOT_FOUND。
+- **响应**：`data: { updated: boolean; port: number; device: PairedDeviceView; unavailable: boolean }`——发现到则 `updated: true` 并返回新端口；否则 `updated: false`、port 为原值。
+- **副作用**：广播 `ipc:event.pairing`（`state = 'discovering'` 开始）；`core.wireless.discover({ services: ['connect'], timeoutMs: 5000 })`；取 host 与记录相同的首个服务 → 原子写回 port（新地址与另一条记录相同时合并为一条：保留被刷新的记录，别名空则沿用另一条，配对时间 / 上次连接时间取较晚者）；不产生活动事件。
+- **错误**：CFG_PROFILE_NOT_FOUND；CFG_WRITE_FAILED（回写失败）。发现不到 / 不可用**不报错**。
 
-##### ipc:profiles.connect
-- **用途**：从档案连接。
+##### ipc:pairedDevices.connect
+- **用途**：连接已配对设备（一键连接）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：id: string。
-- **响应**：`data: { result: ConnectResult; profile: ConnectionProfile }`。
-- **副作用**：读档案 → `core.devices.connect` → 成功更新 lastConnectedAt；广播同 `ipc:devices.connect`。
+- **响应**：`data: { result: ConnectResult; device: PairedDeviceView }`；设备已在线时 `result.state = 'device'` 且未发 adb 命令（渲染层据此直接切换为当前设备）。
+- **副作用**：读记录 → 若 host:port 已是 state=device 的 tcp 设备则直接返回 → 否则 `core.devices.connect` → 成功更新 lastConnectedAt（写失败只记日志，不让这次连接表现为失败）；广播同 `ipc:devices.connect`（连接成功不发终态事件）。
 - **错误**：CFG_PROFILE_NOT_FOUND；DEV_CONNECT_*。
 
 **截图与输入**
@@ -613,6 +625,14 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 - **响应**：`data: AppOpResult`（action=stop）。
 - **副作用**：`core.apps.stop`；广播活动事件 app(stop)。
 - **错误**：设备通用错误。
+##### ipc:apps.label
+- **用途**：按需解析单个应用的显示名（应用列表默认显示包名）。
+- **方向**：renderer → main（invoke）
+- **请求载荷**：serial: string；pkg: string。
+- **响应**：`data: { package: string; name: string }`（AppLabel）。
+- **副作用**：`core.apps.label`（拉取 base.apk 到临时目录、解析完即删）；不广播。
+- **错误**：APP_LABEL_*；设备通用错误。
+
 
 **文件**
 
@@ -756,7 +776,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 |------|------|------|------|
 | `ipc:event.env` | `AdbEnv` | 启动探测、adb 路径变更、跟踪可用性变化 | 设置页、全局提示 |
 | `ipc:event.devices` | `{ kind: device_change_kind code; device?: Device; at: string }` | `core.devices.track` | 侧栏设备列表；当前设备失效处理 |
-| `ipc:event.pairing` | `{ state: pairing_status code; host; port; error?: { code, message } }` | `ipc:pair.start` / `ipc:devices.connect` / `ipc:profiles.connect` 的进度 | 添加无线设备表单进度 |
+| `ipc:event.pairing` | `{ state: pairing_status code; method?: pairing_method code; host?: string; port?: number; error?: { code, message } }`（v1.2：新增 waiting / discovering 态与 method；host / port 在 waiting / discovering 时可缺省） | `ipc:pair.start` 的进度与终态（paired / failed；不带 method）、`ipc:devices.connect` / `ipc:pairedDevices.connect` 的 connecting 与 failed（连接成功不发终态）；`ipc:wireless.discover` / `ipc:pairedDevices.refreshPort` 开始时的 waiting / discovering | 配对新设备向导进度；已配对设备「刷新端口」行状态 |
 | `ipc:event.activity` | `ActivityEvent`（MCP 文档 4.1.2；来自本地核心事件与 hub 帧，MCP 来源的 screenshot 事件由主进程把 pngBase64 解码为 `png: Uint8Array` 附加） | 核心活动事件、通道服务端收到 hub 帧 | 活动流水、截图墙 |
 | `ipc:event.command` | `{ commandId, serial, kind: 'start' \| 'chunk' \| 'state', record?: CommandRecord, stream?: output_stream code, text?: string }` | `core.shell.run` 的开始、输出块、终态 | 终端实时输出、命令历史 |
 | `ipc:event.logcat` | `{ sessionId, serial, lines: LogcatLine[], dropped: number, ended?: LogcatSession }` | `core.logcat.start` 的批次与结束 | 日志页 |
@@ -775,15 +795,15 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 |------|------|------|
 | load\<T\>(file, defaults) | 读取并解析；损坏 → 改名 `.corrupt-<ts>` → 返回默认值并附 warning CFG_STORE_CORRUPT | 不可读 → CFG_WRITE_FAILED 语义之外抛 SYS_INTERNAL_ERROR |
 | save(file, value) | 序列化 → 写临时文件 → 重命名 | CFG_WRITE_FAILED |
-| list / save(item) / delete(id)（profiles、pairings） | 基于 load / save 的 CRUD | 同上 |
+| list / upsert(item) / delete(id) / refreshPort(id)（pairedDevices） | 基于 load / save 的 CRUD；refreshPort 另调核心发现后 save | 同上 |
 
 **关联域调用表**
 
 | 当前域 | 关联域 | 调用 | 方向 |
 |--------|-------|------|------|
 | 客户端配置 | 设备控制台 | 启动时把 adbPath 传入 `core.instance.create` | 配置 → 核心 |
-| 客户端配置（连接档案） | 设备控制台 | `core.devices.connect` | 配置 → 核心 |
-| 客户端配置（配对记录） | 设备控制台（配对流程） | 界面在 paired 后调用 `ipc:pairings.save` | 核心 → 配置（经界面） |
+| 客户端配置（已配对设备） | 设备控制台 | `core.devices.connect`（连接已配对设备）；`core.wireless.discover`（刷新端口） | 配置 → 核心 |
+| 设备控制台（配对流程） | 客户端配置 | 配对并连接成功后，界面编排调用 `ipc:pairedDevices.save` 自动写入 | 核心 → 配置（经界面） |
 | 活动追溯 | 通道服务端 | hub 帧 → `ipc:event.activity` | 外部进程 → 界面 |
 | MCP 接入 | AI 工具配置文件 | 读 / 备份 / 写 | 注册器 → 外部 |
 
@@ -793,7 +813,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 
 | 族 | 数量 | 清单 |
 |----|------|------|
-| 请求通道 | 47 | env.detect、env.setAdbPath、settings.get、settings.update、app.info、devices.list、devices.detail、devices.select、devices.connect、devices.disconnect、devices.tcpip、devices.usb、pair.start、pairings.list、pairings.save、pairings.delete、profiles.list、profiles.save、profiles.delete、profiles.connect、screen.capture、screen.save、input.tap、input.swipe、input.text、input.key、apps.list、apps.install、apps.uninstall、apps.start、apps.stop、files.list、files.push、files.pull、shell.run、shell.cancel、logcat.start、logcat.updateFilters、logcat.stop、mcp.status、mcp.register、mcp.export、hub.status、dialog.openFile、dialog.openDirectory、dialog.saveFile、clipboard.write |
+| 请求通道 | 49 | env.detect、env.setAdbPath、settings.get、settings.update、app.info、devices.list、devices.detail、devices.select、devices.connect、devices.disconnect、devices.tcpip、devices.usb、pair.start、pair.prepare、wireless.discover、wireless.discoverCancel、pairedDevices.list、pairedDevices.save、pairedDevices.delete、pairedDevices.refreshPort、pairedDevices.connect、screen.capture、screen.save、input.tap、input.swipe、input.text、input.key、apps.list、apps.install、apps.uninstall、apps.start、apps.stop、apps.label、files.list、files.push、files.pull、shell.run、shell.cancel、logcat.start、logcat.updateFilters、logcat.stop、mcp.status、mcp.register、mcp.export、hub.status、dialog.openFile、dialog.openDirectory、dialog.saveFile、clipboard.write |
 | 广播通道 | 8 | event.env、event.devices、event.pairing、event.activity、event.command、event.logcat、event.transfer、event.hub |
 | 唯一桥 | 2 | `adbdeck.invoke(channel, payload?)`、`adbdeck.on(channel, handler)` |
 | 主进程服务 | 4 | 配置存储、注册器（含 TOML 子集解析器）、通道服务端、设备跟踪（core.devices.track 的订阅方） |
@@ -817,6 +837,13 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | v1.0 | 2026-12-01 | rule_added | 2.2 / 3.4 | 不变量 INV-08 ~ INV-12；持久化布局；TOML 子集；通道服务端规则 |
 | v1.0 | 2026-12-01 | event_added | 4.4.3 | 广播事件 8 类 |
 | v1.1 | 2026-12-01 | field_removed / rule_changed | 4.4.2 ipc:apps.list / 3.4.3 | /fix（Gate 2 W-08 / W-09）：移除 `ipc:apps.list` 的 `force` 字段；用户配置目录改由核心平台抽象层 `configDir()` 统一解析（桌面端不再自算，与 MCP 服务读 hub.json / settings.json 同源） |
+| v1.2 | 2026-12-09 | interface_removed | 4.4.1 / 4.4.2 / 5.1 | 无线接入重组（输入 = D1 / PRD / 领域模型 v1.2）：移除 `ipc:pairings.list / save / delete` 与 `ipc:profiles.list / save / delete / connect`（7 个） |
+| v1.2 | 2026-12-09 | interface_added | 1.3 I-14 ~ I-17 / 4.4.1 / 4.4.2 / 5.1 | 新增 `ipc:pairedDevices.list / save / delete / refreshPort / connect`、`ipc:wireless.discover`、`ipc:wireless.discoverCancel`、`ipc:pair.prepare`（8 个）；请求通道 47 → 48，广播仍 8 |
+| v1.2 | 2026-12-09 | flow_changed / state_changed | 1.4 / 2.1 / 2.2 / 2.3 / 4.1.2 / 4.4.3 | 连接档案 + 配对记录 → 已配对设备（4.1.2；4.1.4 重编为 4.1.3）；O-6 改为连接已配对设备、新增 O-6a 刷新端口 / O-6b 二维码配对编排；INV-13 / INV-14；`ipc:event.pairing` 新增 waiting / discovering 态与 `method` |
+| v1.2 | 2026-12-09 | rule_changed / enum_deprecated | 3.3 / 3.4 / 4.4.2 | 存储文件 `paired-devices.json` 取代 profiles.json / pairings.json（不迁移）；`ipc:pairedDevices.save` 为 upsert、别名不唯一；CFG_PROFILE_ALIAS_DUPLICATE、CFG_PAIRING_NOT_FOUND 退役；工具数 22 → 23 |
+| v1.3 | 2026-12-09 | rule_changed | 3.4.3 / 4.4.2 / 4.4.3 | 代码阶段回写（契约缺口以实现为准修订；通道与载荷不变）：`ipc:pair.start` 的广播不带 `method`（载荷里没有配对方式）；连接成功不发终态事件（`pairing_status` 无 `device` 码位，调用方以 invoke 的返回推进）；`services` 空数组非法；`ipc:pairedDevices.save` 补地址冲突与数量上限的判定，并区分类型错误与取值错误；`refreshPort` 的新地址与另一条记录相同时合并；lastConnectedAt 写失败不影响连接结果；二维码名称不含字母 / 数字时取 adbdeck |
+| v1.4 | 2026-12-09 | field_added | 4.4.2 ipc:devices.detail / 附录B.2 | 系统属性人性化（输入 = PRD v1.3、MCP 契约 v1.5 的 3.4.4）：`ipc:devices.detail` 响应的 `properties` 每项增加可缺省的 `label`（常见属性中文名）与 `group`（`property_group` 的 code），常见属性排在最前；通道名、请求载荷与既有字段不变。新增裁决 IPC-15（属性注释不在主进程或渲染层做，直接透传核心结果） |
+| v1.5 | 2026-12-10 | interface_added | 4.4.2 ipc:apps.label / 3.x 资源表 / 5.1 / 附录B.2 | 应用显示名（输入 = PRD v1.5、MCP 契约 v1.8、D0 applabel）：新增 `ipc:apps.label`（serial + pkg → `{ package, name }`），请求通道 48 → 49；无新广播 |
 
 ### 6.2 变更类型词汇表
 
@@ -826,6 +853,8 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 
 与 `device-console-mcp.md` 6.3 相同：删除或重命名通道、修改载荷字段的含义 → 主版本；新增通道 / 可选字段 / 事件 → 次版本；文案修订 → 修订号。
 
+> v1.2 例外说明：本次删除了 7 个通道（按 6.3 应升主版本），但产品尚未发布、无存量调用方，且与设计文档族（BA / AA / FL / PRD / 领域模型）统一沿用 v1.2 增量编号，故不升主版本（待复核 IPC-12）。
+
 ## 附录A：Step 6 全局模板合规性检查记录
 
 ### A.1 机械自检表 M1~M5
@@ -833,10 +862,10 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | # | 自检项 | 核对方法 | 结果 | 证据 |
 |---|--------|---------|------|------|
 | M1 | 章节结构完整 | 🔒 1.x（1.1–1.5）/ 2.x（2.1–2.3）/ 4.x（4.1–4.5）/ 6.x（6.1–6.3）存在；3.x、5.x 齐备 | ✅ | 本文目录 |
-| M2 | 接口路径格式 | `ipc:<资源>.<动作>` 47 个、`ipc:event.<名字>` 8 个，全部三段式 | ✅ | 3.1.1；脚本正则核对 |
+| M2 | 接口路径格式 | `ipc:<资源>.<动作>` 48 个（v1.2）、`ipc:event.<名字>` 8 个，全部三段式 | ✅ | 3.1.1；脚本正则核对 |
 | M3 | 枚举引用有定义 | 引用枚举均在池中（清单见 MCP 文档 3.4.1） | ✅ | 3.4.1 |
 | M4 | 占位符残留 | 脚本扫描全文，无未替换的花括号占位与未完成标记 | ✅ | 附录A.1 本行即扫描结论 |
-| M5 | 变更记录 | 6.1 含 v1.0 本次更新行；6.2 / 6.3 齐备 | ✅ | 第 6 章 |
+| M5 | 变更记录 | 6.1 含 v1.0 初始行、v1.2 增量 4 行、v1.3 / v1.4 各 1 行（2026-12-09）；6.2 / 6.3 齐备 | ✅ | 第 6 章 |
 
 ### A.2 逐条核查（与 MCP 文档同一口径，差异项如下）
 
@@ -866,7 +895,7 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | GL-007 | ⬚ | 状态由注册器检测驱动，无角色限制 |
 | GL-029 ~ 032 | ⬚ | 无子表懒加载与字典端点 |
 
-## 附录B：功能清单（开发者 39 菜单）→ IPC 通道映射与待复核裁决
+## 附录B：功能清单（开发者 40 菜单）→ IPC 通道映射与待复核裁决
 
 ### B.1 菜单 → 通道
 
@@ -874,17 +903,18 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 |---------|------|
 | 环境检测 / adb 路径设置 | env.detect / env.setAdbPath |
 | 设备列表 / 设备状态实时刷新 / 当前设备切换 / 设备详情 | devices.list / event.devices / devices.select / devices.detail |
-| 无线调试配对 / 配对后连接 / 配对记录 | pair.start / devices.connect / pairings.list+save+delete |
+| 配对码配对 / 二维码配对 / 配对后连接 | pair.start（二维码另加 pair.prepare + wireless.discover + wireless.discoverCancel）/ devices.connect（之前加 wireless.discover 取连接端口） |
+| 刷新连接端口 | pairedDevices.refreshPort（内部 wireless.discover） |
 | 切换到 TCP 端口 / 无线连接 / 断开无线设备 / 切回 USB | devices.tcpip / devices.connect / devices.disconnect / devices.usb |
 | 截图 / 刷新截图 / 保存截图 | screen.capture / screen.save |
 | 点按 / 滑动 / 输入文字 / 按键 | input.tap / swipe / text / key |
-| 应用列表 / 安装 / 卸载 / 启动 / 停止 | apps.list / install / uninstall / start / stop |
+| 应用列表 / 安装 / 卸载 / 启动 / 停止 / 显示名 | apps.list / install / uninstall / start / stop / label |
 | 文件浏览 / 推送 / 拉取 | files.list / push / pull |
 | 命令执行 / 命令历史 | shell.run + shell.cancel + event.command / （渲染层视图，无通道） |
 | 实时日志 / 日志过滤 | logcat.start + stop / logcat.updateFilters |
 | 注册状态 / 一键注册 / 导出配置片段 | mcp.status / register / export（+ clipboard.write、dialog.saveFile） |
 | 活动流水 / 截图墙 | event.activity（+ screen.save） |
-| 连接档案 / 从档案连接 | profiles.list+save+delete / profiles.connect |
+| 已配对设备 / 连接已配对设备 | pairedDevices.list+save+delete+refreshPort / pairedDevices.connect |
 | 客户端设置 | settings.get + update、hub.status、app.info |
 
 ### B.2 待复核裁决（无人值守，取合理默认）
@@ -901,3 +931,9 @@ MCP 注册 ──独立；不被引用；写入对象是外部配置文件
 | IPC-8 | MCP 来源的截图事件由主进程把 pngBase64 解码为 `png: Uint8Array` 再广播 | 渲染层不做 base64 解码 |
 | IPC-9 | `logcat.updateFilters` 实现为核心重建参数并重启进程（会话 id 不变） | 与 PRD D2-12 一致，D3 定为重启 |
 | IPC-10 | 命令历史 / 活动流水 / 截图墙 均为渲染层视图，不设查询通道 | 会话内内存态 |
+| IPC-11 | 二维码材料由主进程生成（`ipc:pair.prepare`），发现用「长驻 invoke + 独立取消通道」 | 主机名只有主进程能取；Electron invoke 无内建取消（I-15 / I-16） |
+| IPC-12 | v1.2 删除 7 个通道未升主版本 | 产品未发布、无存量调用方；与设计文档族的 v1.2 增量编号对齐。若在发布后做同类变更须升 v2.0 |
+| IPC-13 | `ipc:pairedDevices.list` 在主进程计算 `online`（对比 `core.devices.list()`），不持久化 | ADR-003：设备状态不落盘；渲染层无需自行比对 |
+| IPC-14 | 旧 `profiles.json` / `pairings.json` 不迁移、不再读取 | 无存量用户；旧配对记录存的是配对端口，迁移后也无法用于重连 |
+| IPC-15 | `ipc:devices.detail` 的属性注释不在主进程或渲染层做，直接透传核心结果 | 单一核心（P-01）：中文名与分组只在 `@adbdeck/core` 标注一次；渲染层只负责置顶、分组折叠与关键字过滤（ADR-018） |
+| IPC-16 | 显示名的获取与缓存：主进程透传 `core.apps.label`（与 IPC-15 同款，不在主进程或渲染层解析），显示名缓存在渲染层会话内存、不持久化；解析失败回退包名 | 单一核心（P-01）+ P-03（设备状态不入库）；全量批量获取已否决（D0 R-N1） |
