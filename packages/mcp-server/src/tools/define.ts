@@ -35,6 +35,8 @@ export interface ToolDefinition<S extends z.ZodObject<z.ZodRawShape> = z.ZodObje
   toStructured?(result: R): Record<string, unknown>;
   /** content 最前的 image 块（截图） */
   image?(result: R): ToolImage | undefined;
+  /** content 末尾追加的提示文本块（如无线服务发现不可用时的手动输入提示）；不改变 structuredContent */
+  notes?(result: R): readonly string[] | undefined;
 }
 
 /** 全部工具共有的 annotations：操作真实设备（契约 §4.4.3） */

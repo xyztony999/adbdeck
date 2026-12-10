@@ -1,4 +1,4 @@
-// 22 个工具的 zod 输入 schema（契约 §4.4.3 各工具「输入 schema」行；单一事实源，MW-02）。
+// 23 个工具的 zod 输入 schema（契约 §4.4.3 各工具「输入 schema」行；单一事实源，MW-02）。
 // 桌面端如需在渲染前预校验可复用本文件；JSON Schema 由 SDK 从这里自动生成。
 
 import { z } from 'zod';
@@ -22,6 +22,24 @@ export const devicePairWirelessSchema = z.object({
 export const deviceConnectWirelessSchema = z.object({
   host: hostSchema.describe('设备 IP'),
   port: portSchema.describe('连接端口'),
+});
+
+export const deviceDiscoverWirelessSchema = z.object({
+  services: z
+    .array(z.enum(['pairing', 'connect']))
+    .optional()
+    .describe('要发现的服务类型，默认两者：pairing = 配对服务（端口为配对端口），connect = 连接服务（端口为连接端口）'),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(1)
+    .max(120000)
+    .optional()
+    .describe('浏览窗口 ms，默认 5000；等待设备开始广播时可给更长的窗口（最多 120000）'),
+  mode: z
+    .enum(['window', 'first'])
+    .optional()
+    .describe('window = 窗口结束返回全部（默认）；first = 首个服务到达即返回，用于等待设备开始广播'),
 });
 
 export const deviceSwitchTcpipSchema = z.object({

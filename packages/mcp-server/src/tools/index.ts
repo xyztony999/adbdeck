@@ -1,4 +1,4 @@
-// 工具注册（B4）：22 个工具全部经 registerTool 登记（tools/list 的 inputSchema 由 zod 自动转 JSON Schema），
+// 工具注册（B4）：23 个工具全部经 registerTool 登记（tools/list 的 inputSchema 由 zod 自动转 JSON Schema），
 // 并接管 tools/call 以满足契约的错误形态（见下方 installToolCallHandler 的说明）。
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -21,7 +21,7 @@ import { SCREEN_TOOLS } from './screen';
 import { SHELL_TOOLS } from './shell';
 import { errorResult, okResult, validationError } from './result';
 
-/** 契约登记的全部 MCP 工具（§4.4.1：22 个） */
+/** 契约登记的全部 MCP 工具（§4.4.1：23 个） */
 export const TOOL_DEFINITIONS: readonly AnyToolDefinition[] = [
   ...DEVICE_TOOLS,
   ...SCREEN_TOOLS,
@@ -48,7 +48,7 @@ export function makeToolCallback(def: AnyToolDefinition, env: ToolEnv): ToolCall
     try {
       const result = await def.run(args as never, { ...env, signal: extra.signal });
       const structured = def.toStructured ? def.toStructured(result) : (result as Record<string, unknown>);
-      return okResult(structured, def.image?.(result));
+      return okResult(structured, def.image?.(result), def.notes?.(result));
     } catch (err) {
       env.log.error(`tool ${def.name} failed: ${err instanceof Error ? err.message : String(err)}`);
       return errorResult(err);

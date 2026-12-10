@@ -66,7 +66,7 @@ describe('MCP 启动读取客户端设置的 adbPath（与桌面端同口径）'
 });
 
 describe('MC-04 / MC-06：stdio 入口可独立运行，stdout 只有协议流量', () => {
-  it('initialize + tools/list 经 stdio 返回 22 个工具；stdout 每行均为 JSON-RPC；stdin 关闭后退出码 0', async () => {
+  it('initialize + tools/list 经 stdio 返回 23 个工具；stdout 每行均为 JSON-RPC；stdin 关闭后退出码 0', async () => {
     const child = launch();
     const stdoutLines: string[] = [];
     const stderrText: string[] = [];
@@ -98,7 +98,7 @@ describe('MC-04 / MC-06：stdio 入口可独立运行，stdout 只有协议流�
     await waitFor(() => messages().some((m) => m.id === 2));
     const tools = (messages().find((m) => m.id === 2)!.result!.tools as Array<{ name: string }>).map((t) => t.name);
     expect(tools).toEqual([...TOOL_NAMES]);
-    expect(tools).toHaveLength(22);
+    expect(tools).toHaveLength(23);
 
     // stdout 每一行都能被解析为 JSON-RPC（MC-06：没有日志混入）
     for (const line of stdoutLines) expect(() => JSON.parse(line)).not.toThrow();
@@ -143,7 +143,8 @@ describe('MC-04：通道在线 / 离线时工具结果一致（桌面端只是�
   });
 
   it('截图双投递：在线时通道帧含 pngBase64；离线时 image 仍返回调用方', async () => {
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0]);
+    // 签名 + IHDR + 4 个填充字节 + IEND 结束块（核心会校验文件完整）
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise<void>((resolve) => wss.on('listening', resolve));
     const port = (wss.address() as { port: number }).port;

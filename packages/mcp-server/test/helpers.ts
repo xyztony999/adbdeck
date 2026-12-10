@@ -1,4 +1,4 @@
-// MCP 工具契约测试夹具：核心经 FakeRunner 隔离、MCP 经 SDK InMemoryTransport 驱动——不触碰真实 adb / 真机（MC-03）。
+// MCP 工具契约测试夹具：核心经 FakeRunner + FakeDgram 隔离、MCP 经 SDK InMemoryTransport 驱动——不触碰真实 adb / 真机 / 真实网络（MC-03 / P-06）。
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,9 +9,11 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   createCore,
   createEventSink,
+  FakeDgram,
   FakeRunner,
   type ActivityEvent,
   type Core,
+  type DgramSocketFactory,
   type Timeouts,
 } from '@adbdeck/core';
 import { createHubClient, createMcpServer, createMemoryLogger, HubClient, type McpServerBundle } from '../src';
@@ -26,6 +28,8 @@ export interface Harness {
   client: Client;
   core: Core;
   fake: FakeRunner;
+  /** 注入的 UDP 套接字工厂（默认 FakeDgram：测试永不打开真实套接字，P-06 / MC-03） */
+  dgram: DgramSocketFactory;
   hub: HubClient;
   bundle: McpServerBundle;
   events: ActivityEvent[];
@@ -40,17 +44,21 @@ export interface HarnessOptions {
   /** 通道发现文件路径（默认指向不存在的文件 = 桌面端离线） */
   discoveryFile?: string;
   timeouts?: Partial<Timeouts>;
+  /** UDP 套接字工厂；缺省为 FakeDgram（真实 dgram 永不进入测试） */
+  dgram?: DgramSocketFactory;
 }
 
-/** 创建「客户端 ↔ InMemoryTransport ↔ McpServer ↔ 核心(fake 执行器)」的完整链路 */
+/** 创建「客户端 ↔ InMemoryTransport ↔ McpServer ↔ 核心(fake 执行器 / fake 套接字)」的完整链路 */
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
   const fake = new FakeRunner();
   fake.on('version', () => ({ stdout: 'Android Debug Bridge version 1.0.41\nVersion 35.0.2\n' }));
   if (options.devices !== null) fake.setDevices(options.devices ?? [{ serial: 'S1', state: 'device', model: 'Pixel_8', product: 'shiba' }]);
   const logs = createMemoryLogger();
   const events: ActivityEvent[] = [];
+  const dgram = options.dgram ?? new FakeDgram();
   const core = createCore({
     runner: fake,
+    dgram,
     source: 'mcp',
     adbPath: '/fake/adb',
     events: createEventSink(),
@@ -72,6 +80,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     client,
     core,
     fake,
+    dgram,
     hub,
     bundle,
     events,

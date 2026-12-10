@@ -1,14 +1,35 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { ERROR_SUGGESTIONS } from '@adbdeck/core';
+import { networkInterfaces } from 'node:os';
+import * as nodeDgram from 'node:dgram';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ERROR_SUGGESTIONS, FakeDgram } from '@adbdeck/core';
 import { MCP_SERVICE_NAME, TOOL_NAMES } from '../src';
-import { errorOf, startHarness, textJson, type Harness } from './helpers';
+import { errorOf, startHarness, textJson, waitFor, type Harness } from './helpers';
+// DNS 报文夹具复用核心测试的那一份（手工拼线格式，独立于实现）
+import { deviceResponse, pairingResponse } from '../../core/test/mdns-fixtures';
 
-// MC-05 工具契约对齐：契约 §4.4.3 登记的 22 个工具逐条核对名称、输入字段、输出形态、错误形态。
+// MC-05 工具契约对齐：契约 §4.4.3 登记的 23 个工具逐条核对名称、输入字段、输出形态、错误形态。
+// P-06 守卫：全部工具经 FakeRunner / FakeDgram / InMemoryTransport 隔离，不触碰真实 adb、真机、真实套接字。
+vi.mock('node:dgram', () => ({
+  createSocket: vi.fn(() => {
+    throw new Error('P-06：测试中不得创建真实 UDP 套接字');
+  }),
+}));
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  return {
+    ...actual,
+    networkInterfaces: vi.fn(() => {
+      throw new Error('P-06：注入套接字工厂时不得枚举真实网卡');
+    }),
+  };
+});
+
 const CONTRACT_TOOLS = [
   'device_list_devices',
   'device_get_props',
   'device_pair_wireless',
   'device_connect_wireless',
+  'device_discover_wireless',
   'device_switch_tcpip',
   'device_disconnect_wireless',
   'device_switch_usb',
@@ -40,12 +61,12 @@ afterEach(async () => {
 });
 
 describe('MC-05：工具清单与 schema 对齐契约（tools/list）', () => {
-  it('initialize 后 tools/list 恰好为契约的 22 个工具，名称逐字一致；annotations 标注 openWorldHint', async () => {
+  it('initialize 后 tools/list 恰好为契约的 23 个工具，名称逐字一致；annotations 标注 openWorldHint', async () => {
     const h = await harness();
     const { tools } = await h.client.listTools();
     expect(tools.map((t) => t.name)).toEqual([...CONTRACT_TOOLS]);
     expect(TOOL_NAMES).toEqual([...CONTRACT_TOOLS]);
-    expect(new Set(tools.map((t) => t.name)).size).toBe(22);
+    expect(new Set(tools.map((t) => t.name)).size).toBe(23);
     for (const tool of tools) {
       expect(tool.annotations?.openWorldHint, tool.name).toBe(true);
       expect(tool.description, tool.name).toMatch(/\S/);
@@ -60,13 +81,22 @@ describe('MC-05：工具清单与 schema 对齐契约（tools/list）', () => {
       tools.find((t) => t.name === name)!.inputSchema as never;
     expect(schemaOf('device_list_devices').properties).toEqual({});
     expect(schemaOf('device_list_devices').required ?? []).toEqual([]);
+    // v1.5：属性注释不给工具加参数——输入仍然只有 serial
     expect(schemaOf('device_get_props')).toMatchObject({ required: ['serial'] });
+    expect(Object.keys(schemaOf('device_get_props').properties ?? {})).toEqual(['serial']);
     expect(schemaOf('device_pair_wireless')).toMatchObject({ required: ['host', 'port', 'code'] });
     expect(schemaOf('device_pair_wireless').properties?.code).toMatchObject({ type: 'string' });
     expect(schemaOf('device_switch_tcpip')).toMatchObject({ required: ['serial'], properties: { port: { type: 'integer', default: 5555 } } });
     const disconnect = schemaOf('device_disconnect_wireless');
     expect(disconnect.required ?? []).toEqual([]);
     expect(Object.keys(disconnect.properties ?? {}).sort()).toEqual(['all', 'host', 'port']);
+    // v1.2：三个参数全部可选，枚举与范围逐字取自契约 §4.4.3
+    const discover = schemaOf('device_discover_wireless');
+    expect(discover.required ?? []).toEqual([]);
+    expect(Object.keys(discover.properties ?? {}).sort()).toEqual(['mode', 'services', 'timeoutMs']);
+    expect(discover.properties?.services).toMatchObject({ type: 'array', items: { type: 'string', enum: ['pairing', 'connect'] } });
+    expect(discover.properties?.timeoutMs).toMatchObject({ type: 'integer', minimum: 1, maximum: 120000 });
+    expect(discover.properties?.mode).toMatchObject({ type: 'string', enum: ['window', 'first'] });
     expect(schemaOf('input_send_swipe')).toMatchObject({ required: ['serial', 'fromX', 'fromY', 'toX', 'toY'], properties: { durationMs: { default: 300 } } });
     expect(schemaOf('app_list_installed').properties?.scope).toMatchObject({ type: 'string', enum: ['third_party', 'all'], default: 'third_party' });
     expect(schemaOf('app_install_apk')).toMatchObject({ required: ['serial', 'apkPath'], properties: { replace: { type: 'boolean', default: true } } });
@@ -81,6 +111,10 @@ describe('MC-05：工具清单与 schema 对齐契约（tools/list）', () => {
     expect(logcat.properties?.levelMin).toMatchObject({ enum: ['V', 'D', 'I', 'W', 'E', 'F'] });
     expect(logcat.properties?.maxLines).toMatchObject({ default: 200 });
     expect(logcat.properties?.durationMs).toMatchObject({ default: 2000 });
+    // discover 不写 default：缺省值由核心统一给出（窗口 5000 / 两类服务 / window），避免 schema 与核心各持一份
+    expect(discover.properties?.timeoutMs?.default).toBeUndefined();
+    expect(discover.properties?.services?.default).toBeUndefined();
+    expect(discover.properties?.mode?.default).toBeUndefined();
   });
 
   it('annotations 按契约逐工具标注', async () => {
@@ -91,6 +125,7 @@ describe('MC-05：工具清单与 schema 对齐契约（tools/list）', () => {
     expect(a('device_get_props')).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     expect(a('device_pair_wireless')).toMatchObject({ destructiveHint: false, idempotentHint: false });
     expect(a('device_connect_wireless')).toMatchObject({ idempotentHint: true });
+    expect(a('device_discover_wireless')).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     expect(a('device_switch_tcpip')).toMatchObject({ destructiveHint: true, idempotentHint: true });
     expect(a('device_disconnect_wireless')).toMatchObject({ destructiveHint: true, idempotentHint: true });
     expect(a('device_switch_usb')).toMatchObject({ destructiveHint: true, idempotentHint: true });
@@ -131,13 +166,68 @@ describe('工具成功路径：structuredContent + text(JSON)（契约 §4.4.3 �
     expect(textJson(r)).toEqual(r.structuredContent);
   });
 
-  it('device_get_props → DeviceDetail', async () => {
+  it('device_get_props → DeviceDetail：summary 原样；properties 常见属性在前，每项 { key, value, label? }、不带 group（契约 v1.5）', async () => {
     const h = await harness();
     h.fake
-      .on('-s S1 shell getprop', () => ({ stdout: '[ro.product.model]: [Pixel 8]\n[ro.build.version.release]: [14]\n' }))
+      .on('-s S1 shell getprop', () => ({
+        stdout: ['[init.svc.adbd]: [running]', '[ro.build.version.release]: [14]', '[ro.product.model]: [Pixel 8]', '[DEVICE_PROVISIONED]: [1]'].join('\n'),
+      }))
       .on('-s S1 shell wm size', () => ({ stdout: 'Physical size: 1080x2400\n' }));
     const r = await h.call('device_get_props', { serial: 'S1' });
-    expect(r.structuredContent).toMatchObject({ serial: 'S1', summary: { model: 'Pixel 8', androidVersion: '14', resolution: { width: 1080, height: 2400 } } });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent).toMatchObject({
+      serial: 'S1',
+      summary: { model: 'Pixel 8', brand: '', androidVersion: '14', sdkLevel: '', resolution: { width: 1080, height: 2400 } },
+    });
+    const props = r.structuredContent!.properties as Array<Record<string, unknown>>;
+    // 核心的标注结果在 MCP 侧只保留中文名：常见属性带 label 并排在最前，清单外的没有 label 字段
+    expect(props).toEqual([
+      { key: 'ro.product.model', value: 'Pixel 8', label: '型号' },
+      { key: 'ro.build.version.release', value: '14', label: 'Android 版本' },
+      { key: 'init.svc.adbd', value: 'running' },
+      { key: 'DEVICE_PROVISIONED', value: '1' },
+    ]);
+    // group 是省略的，不是留下值为 undefined 的字段；返回体只有 serial / summary / properties
+    for (const p of props) expect(Object.keys(p), String(p.key)).toEqual(p.label === undefined ? ['key', 'value'] : ['key', 'value', 'label']);
+    expect(Object.keys(r.structuredContent!)).toEqual(['serial', 'summary', 'properties']);
+    expect(JSON.stringify(r.structuredContent)).not.toContain('"group"');
+    expect(textJson(r)).toEqual(r.structuredContent);
+    expect(r.content).toHaveLength(1);
+    // 只读：不产生活动事件、不向同步通道推帧
+    expect(h.events).toHaveLength(0);
+    expect(h.hub.stats.attempted).toBe(0);
+  });
+
+  it('device_get_props：值里带换行的属性不被丢弃，换行经 text 块的 JSON 往返后原样保留（原始键值原样保留）', async () => {
+    const h = await harness();
+    h.fake
+      .on('-s S1 shell getprop', () => ({
+        // 真机上 persist.sys.boot.reason.history 的值跨三行（CRLF 与真机一致）
+        stdout: [
+          '[ro.product.model]: [Pixel 8]',
+          '[persist.sys.boot.reason.history]: [reboot,userrequested,1792226294',
+          'reboot,1792212890',
+          'reboot,1792212859]',
+        ].join('\r\n'),
+      }))
+      .on('-s S1 shell wm size', () => ({ stdout: 'Physical size: 1080x2400\n' }));
+    const r = await h.call('device_get_props', { serial: 'S1' });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent!.properties).toEqual([
+      { key: 'ro.product.model', value: 'Pixel 8', label: '型号' },
+      { key: 'persist.sys.boot.reason.history', value: 'reboot,userrequested,1792226294\nreboot,1792212890\nreboot,1792212859' },
+    ]);
+    expect(textJson(r)).toEqual(r.structuredContent);
+  });
+
+  it('device_get_props 的说明写明常见属性带中文名并排在最前、按有无 label 区分；只要个别属性时改用 shell_run_command 执行 getprop <key>（契约 §4.4.3）', async () => {
+    const h = await harness();
+    const description = (await h.client.listTools()).tools.find((t) => t.name === 'device_get_props')!.description;
+    expect(description).toContain('中文名');
+    expect(description).toContain('排在最前');
+    expect(description).toContain('按有无 label 区分常见属性');
+    expect(description).toContain('shell_run_command');
+    expect(description).toContain('getprop <key>');
   });
 
   it('device_pair_wireless → PairResult，推送 hub.event.connection(pair)；配对码不进任何事件', async () => {
@@ -174,8 +264,18 @@ describe('工具成功路径：structuredContent + text(JSON)（契约 §4.4.3 �
     expect(actions).toEqual(['connect', 'disconnect', 'disconnect', 'tcpip', 'usb']);
   });
 
+  it('配对工具的说明指向连接端口与 device_discover_wireless（契约 v1.2 用途）', async () => {
+    const h = await harness();
+    const { tools } = await h.client.listTools();
+    const pair = tools.find((t) => t.name === 'device_pair_wireless')!.description;
+    expect(pair).toContain('端口与配对端口不同');
+    expect(pair).toContain('device_discover_wireless');
+    expect(pair).toContain('仅桌面端提供');
+  });
+
   it('screen_take_screenshot → content = [image(png, base64), text]；structuredContent 只含元数据；推送含 pngBase64', async () => {
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 0x38, 0, 0, 9, 0x60, 0, 0, 0, 0]);
+    // 签名 + IHDR + 4 个填充字节 + IEND 结束块（核心会校验文件完整）
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 0x38, 0, 0, 9, 0x60, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
     const h = await harness();
     h.fake.on('-s S1 exec-out screencap -p', () => ({ stdout: png }));
     const r = await h.call('screen_take_screenshot', { serial: 'S1' });
@@ -284,6 +384,121 @@ describe('工具成功路径：structuredContent + text(JSON)（契约 §4.4.3 �
   });
 });
 
+describe('device_discover_wireless（契约 §4.4.3，v1.2 新增）：只读的无线服务发现', () => {
+  const CONNECT_SERVICE = { name: 'adb-1a2b-3c4d', serviceType: 'connect', host: '192.168.1.23', port: 37_123 };
+
+  /** 发起工具调用并等到假套接字就绪（已发出 PTR 查询） */
+  async function discoverCall(h: Harness, args: Record<string, unknown>, timeoutMs = 2_000) {
+    const dgram = h.dgram as FakeDgram;
+    const pending = h.call('device_discover_wireless', { timeoutMs, ...args });
+    await waitFor(() => dgram.sockets.some((s) => s.listening && s.sent.length > 0));
+    return { pending, socket: dgram.last };
+  }
+
+  it('发现连接服务 → structuredContent = DiscoverResult，text 为其 JSON', async () => {
+    const h = await harness();
+    const { pending, socket } = await discoverCall(h, { services: ['connect'] });
+    socket.receive(deviceResponse());
+    const r = await pending;
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent).toEqual({ services: [CONNECT_SERVICE], unavailable: false, scannedMs: expect.any(Number) });
+    expect(textJson(r)).toEqual(r.structuredContent);
+    expect(r.content).toHaveLength(1);
+  });
+
+  it('默认参数：两类服务都查询（两条 PTR 查询发往 224.0.0.251:5353）', async () => {
+    const h = await harness();
+    const { pending, socket } = await discoverCall(h, {});
+    expect(socket.binds).toEqual([{ port: 5353, address: '0.0.0.0' }]);
+    expect(socket.sent.map((d) => [d.address, d.port])).toEqual([
+      ['224.0.0.251', 5353],
+      ['224.0.0.251', 5353],
+    ]);
+    socket.receive(deviceResponse());
+    socket.receive(pairingResponse());
+    const r = await pending;
+    expect((r.structuredContent!.services as Array<{ serviceType: string }>).map((s) => s.serviceType)).toEqual(['connect', 'pairing']);
+  });
+
+  it('只读：不产生活动事件、不向同步通道推帧、不调用 adb', async () => {
+    const h = await harness();
+    const { pending, socket } = await discoverCall(h, {});
+    socket.receive(deviceResponse());
+    await pending;
+    expect(h.events).toHaveLength(0);
+    expect(h.hub.stats.attempted).toBe(0);
+    expect(h.fake.calls).toHaveLength(0);
+  });
+
+  it('mode=first：首个服务到达即返回，不等窗口', async () => {
+    const h = await harness();
+    const { pending, socket } = await discoverCall(h, { services: ['pairing'], mode: 'first', timeoutMs: 60_000 });
+    socket.receive(pairingResponse());
+    const r = await pending;
+    expect(r.structuredContent).toMatchObject({ services: [{ name: 'adb-1a2b-aaaa', serviceType: 'pairing', host: '192.168.1.23', port: 39001 }], unavailable: false });
+  });
+
+  it('窗口内无应答 → 空结果且 unavailable=false（发现不到不算失败，契约 D-12）', async () => {
+    const h = await harness();
+    const r = await h.call('device_discover_wireless', { timeoutMs: 30 });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent).toEqual({ services: [], unavailable: false, scannedMs: expect.any(Number) });
+    expect(r.content).toHaveLength(1);
+  });
+
+  it('无法监听局域网发现服务（套接字创建失败）→ 不报错：{ services: [], unavailable: true }，text 追加手动输入提示', async () => {
+    const dgram = new FakeDgram();
+    dgram.createError = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    const h = await harness({ dgram });
+    const r = await h.call('device_discover_wireless');
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent).toEqual({ services: [], unavailable: true, scannedMs: expect.any(Number) });
+    expect(r.content).toHaveLength(2);
+    expect(textJson(r)).toEqual(r.structuredContent);
+    expect(r.content[1]).toEqual({ type: 'text', text: '无法监听局域网发现服务，请让开发者手动输入地址' });
+    expect(h.hub.stats.attempted).toBe(0);
+    expect(h.events).toHaveLength(0);
+  });
+
+  it('services 为空数组能通过 schema，由核心判为 SYS_ARG_INVALID（details.field=services）', async () => {
+    const h = await harness();
+    const r = await h.call('device_discover_wireless', { services: [] });
+    expect(r.isError).toBe(true);
+    expect(errorOf(r)).toMatchObject({ code: 'SYS_ARG_INVALID', suggestion: ERROR_SUGGESTIONS.SYS_ARG_INVALID });
+    expect(errorOf(r).details?.field).toBe('services');
+    expect((h.dgram as FakeDgram).sockets).toHaveLength(0);
+  });
+
+  it('调用方取消（notifications/cancelled）→ 发现立即结束、套接字关闭', async () => {
+    const h = await harness();
+    const dgram = h.dgram as FakeDgram;
+    const ac = new AbortController();
+    const pending = h.client.callTool(
+      { name: 'device_discover_wireless', arguments: { timeoutMs: 120_000 } },
+      undefined,
+      { signal: ac.signal, timeout: 5_000 },
+    );
+    // 断言失败提前退出时也不留未处理的拒绝
+    pending.catch(() => undefined);
+    await waitFor(() => dgram.sockets.some((s) => s.listening));
+    expect(dgram.open).toHaveLength(1);
+    ac.abort();
+    await expect(pending).rejects.toBeDefined();
+    await waitFor(() => dgram.open.length === 0);
+  });
+
+  it('P-06：经工具发现时不触碰 node:dgram，也不枚举真实网卡', async () => {
+    vi.mocked(nodeDgram.createSocket).mockClear();
+    vi.mocked(networkInterfaces).mockClear();
+    const h = await harness();
+    const { pending, socket } = await discoverCall(h, { timeoutMs: 60 });
+    socket.receive(deviceResponse());
+    await pending;
+    expect(nodeDgram.createSocket).not.toHaveBeenCalled();
+    expect(networkInterfaces).not.toHaveBeenCalled();
+  });
+});
+
 describe('MC-07：错误归一（isError + 稳定错误码 + 代理可读建议）', () => {
   it('核心错误 → { error: { code, message, suggestion, details? } }，suggestion 取自契约建议列', async () => {
     const h = await harness({ devices: [{ serial: 'S1', state: 'unauthorized' }] });
@@ -339,6 +554,10 @@ describe('MC-07：错误归一（isError + 稳定错误码 + 代理可读建议�
       ['device_switch_tcpip', { serial: 'S1', port: 80 }, 'port'],
       ['device_disconnect_wireless', {}, 'all'],
       ['device_disconnect_wireless', { host: '1.2.3.4' }, 'all'],
+      ['device_discover_wireless', { timeoutMs: 0 }, 'timeoutMs'],
+      ['device_discover_wireless', { timeoutMs: 120001 }, 'timeoutMs'],
+      ['device_discover_wireless', { services: ['nope'] }, 'services'],
+      ['device_discover_wireless', { mode: 'fast' }, 'mode'],
       ['input_send_tap', { serial: 'S1', x: -1, y: 0 }, 'x'],
       ['input_send_tap', { serial: 'S1', x: 1.5, y: 0 }, 'x'],
       ['input_send_swipe', { serial: 'S1', fromX: 0, fromY: 0, toX: 0, toY: 0, durationMs: 10 }, 'durationMs'],
@@ -364,6 +583,16 @@ describe('MC-07：错误归一（isError + 稳定错误码 + 代理可读建议�
     }
     // 校验失败不触发任何 adb 调用（version 探测也不应发生）
     expect(h.fake.calls).toHaveLength(0);
+  });
+
+  it('嵌套校验错误：details.field 为顶层输入字段，精确路径在 details.issues[].path', async () => {
+    const h = await harness();
+    const r = await h.call('device_discover_wireless', { services: ['connect', 'nope'] });
+    expect(r.isError).toBe(true);
+    const err = errorOf(r);
+    expect(err.code).toBe('SYS_ARG_INVALID');
+    expect(err.details?.field).toBe('services');
+    expect(err.details?.issues).toEqual([{ path: 'services.1', message: expect.any(String) }]);
   });
 
   it('核心内的业务参数错误沿用专用码（非 ASCII 文本 / 未知按键）', async () => {

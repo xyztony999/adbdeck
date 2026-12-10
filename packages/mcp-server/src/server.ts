@@ -1,4 +1,4 @@
-// MCP 服务组装（B4）：McpServer + 22 个工具 + 活动事件 → 通道客户端。
+// MCP 服务组装（B4）：McpServer + 23 个工具 + 活动事件 → 通道客户端。
 // 每个工具完成后，核心产出的活动事件经通道推送给在线的桌面端；推送结果不影响返回（O-3 / P-02 / MC-04）。
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
