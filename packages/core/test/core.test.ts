@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CoreError, DEFAULTS, LIMITS, TIMEOUTS } from '../src';
+import { CoreError, DEFAULTS, LIMITS, MDNS, MDNS_SERVICE_NAMES, MDNS_TTL, TIMEOUTS } from '../src';
 import { createCore } from '../src/instance';
 import { expectRejection, makeRig, tick } from './helpers';
 
@@ -84,6 +84,7 @@ describe('业务规则常量（契约 §3.4.3）', () => {
     expect(TIMEOUTS.install).toBe(120_000);
     expect(TIMEOUTS.uninstall).toBe(60_000);
     expect(TIMEOUTS.appStart).toBe(15_000);
+    expect(TIMEOUTS.appLabel).toBe(30_000);
     expect(TIMEOUTS.transfer).toBe(60_000);
     expect(TIMEOUTS.transferPerMb).toBe(1_000);
     expect(TIMEOUTS.shellDefault).toBe(30_000);
@@ -91,12 +92,36 @@ describe('业务规则常量（契约 §3.4.3）', () => {
     expect(LIMITS.shellConcurrencyPerDevice).toBe(4);
     expect(LIMITS.shellQueuePerDevice).toBe(32);
     expect(LIMITS.outputBytes).toBe(1024 * 1024);
+    // 截图输出单独计（彩色桌面的 PNG 远超命令输出的 1 MB）
+    expect(LIMITS.screenshotBytes).toBe(32 * 1024 * 1024);
     expect(LIMITS.logcatBufferLines).toBe(5_000);
     expect(LIMITS.logcatReadMaxLines).toBe(1_000);
     expect(LIMITS.logcatReadMaxDurationMs).toBe(5_000);
     expect(LIMITS.commandLength).toBe(4_096);
+    // core.apps.label 拉取 base.apk 的单次上限（§3.4.3「上限：应用 APK 拉取」）
+    expect(LIMITS.appLabelApkBytes).toBe(300 * 1024 * 1024);
     expect(DEFAULTS.tcpipPort).toBe(5_555);
     expect(DEFAULTS.swipeDurationMs).toBe(300);
     expect(DEFAULTS.shellTimeoutMs).toBe(30_000);
+  });
+
+  it('无线服务发现（契约 §3.4.3）：窗口默认 5 000 ms、范围 1–120 000 ms；组播端点 224.0.0.251:5353；去重键 = (serviceType, name)', () => {
+    expect(DEFAULTS.discoverTimeoutMs).toBe(5_000);
+    expect(LIMITS.discoverTimeoutMinMs).toBe(1);
+    expect(LIMITS.discoverTimeoutMaxMs).toBe(120_000);
+    // 组播端点只有地址与端口：契约 §3.4.3「组播端点：mDNS = 224.0.0.251:5353」，不含 IP TTL
+    expect(MDNS).toEqual({ group: '224.0.0.251', port: 5353 });
+    expect(MDNS_SERVICE_NAMES).toEqual({
+      pairing: '_adb-tls-pairing._tcp.local',
+      connect: '_adb-tls-connect._tcp.local',
+    });
+    // 查询重发 1 s 起倍增、封顶 4 s（RFC 6762 §5.2）；跟踪名字数 / 每主机地址数的防御上限；
+    // IP TTL 255 是协议常量（RFC 6762 §11），不放在组播端点里
+    expect(TIMEOUTS.mdnsRequeryMs).toBe(1_000);
+    expect(TIMEOUTS.mdnsRequeryMaxMs).toBe(4_000);
+    expect(LIMITS.mdnsMaxNames).toBe(256);
+    expect(LIMITS.mdnsMaxAddressesPerHost).toBe(16);
+    expect(MDNS_TTL).toBe(255);
+    expect('ttl' in MDNS).toBe(false);
   });
 });

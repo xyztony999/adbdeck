@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createSpawnRunner, FakeRunner, formatDevicesOutput, RunnerError, SpawnRunner } from '../src';
+import { LIMITS, createSpawnRunner, FakeRunner, formatDevicesOutput, RunnerError, SpawnRunner } from '../src';
 import { spawnFailureToCore } from '../src/context';
 
 // B3 执行器：默认 spawn 实现以 node 自身（process.execPath）作为被测进程——不触碰 adb / 真机（MC-03）。
@@ -64,6 +64,17 @@ describe('SpawnRunner.run（一次性命令）', () => {
     expect(r.truncated).toBe(true);
     expect(r.stdout.length).toBeLessThanOrEqual(1000);
     expect(r.exitCode).toBe(0);
+  });
+
+  it('二进制输出：默认 1 MB 上限会截断 3 MB 的输出；按截图专用上限收集才完整（真机截图 2.66 MB）', async () => {
+    const threeMb = "process.stdout.write(Buffer.alloc(3 * 1024 * 1024, 0x61))";
+    const capped = await runner.run(NODE, ['-e', threeMb], { binary: true });
+    expect(capped.truncated).toBe(true);
+    expect(capped.stdoutBytes!.length).toBe(1024 * 1024);
+    const full = await runner.run(NODE, ['-e', threeMb], { binary: true, maxOutputBytes: LIMITS.screenshotBytes });
+    expect(full.truncated).toBe(false);
+    expect(full.stdoutBytes!.length).toBe(3 * 1024 * 1024);
+    expect(full.stdoutBytes![3 * 1024 * 1024 - 1]).toBe(0x61);
   });
 
   it('流式回调拿到增量输出', async () => {

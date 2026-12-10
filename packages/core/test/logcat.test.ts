@@ -9,6 +9,11 @@ function rigForLogcat() {
   return makeRig({ timeouts: { logcatStartSettle: 10 } });
 }
 
+/** 「进程立即退出」场景：启动判定由退出事件结束，静默窗口给足，不与测试轮询比快慢（Windows 时钟节拍约 15.6 ms，会推迟轮询） */
+function rigForLogcatExit() {
+  return makeRig({ timeouts: { logcatStartSettle: 10_000 } });
+}
+
 type Handle = Awaited<ReturnType<ReturnType<typeof makeRig>['core']['logcat']['start']>>;
 
 async function started(rig: ReturnType<typeof makeRig>): Promise<{ handle: Handle; proc: FakeLongProcess }> {
@@ -152,14 +157,14 @@ describe('core.logcat.start（实时日志，PRD 4.2.12 / 7.2）', () => {
     rig.fake.failNextSpawn = 'ENOENT';
     await expectRejection(rig.core.logcat.start({ serial: 'S1', onLines: () => undefined }), 'ADB_ENV_NOT_FOUND');
 
-    const rig2 = rigForLogcat();
+    const rig2 = rigForLogcatExit();
     const p2 = rig2.core.logcat.start({ serial: 'S1', onLines: () => undefined });
     await waitFor(() => rig2.fake.processes.length === 1);
     rig2.fake.processes[0]!.emitStderr('error: device offline');
     rig2.fake.processes[0]!.end(1);
     await expectRejection(p2, 'DEV_STATE_OFFLINE');
 
-    const rig3 = rigForLogcat();
+    const rig3 = rigForLogcatExit();
     const p3 = rig3.core.logcat.start({ serial: 'S1', onLines: () => undefined });
     await waitFor(() => rig3.fake.processes.length === 1);
     rig3.fake.processes[0]!.end(1);

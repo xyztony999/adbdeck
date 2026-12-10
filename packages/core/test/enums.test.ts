@@ -18,9 +18,12 @@ import {
   INPUT_TYPE_CODES,
   LOG_LEVEL_CODES,
   LOGCAT_END_REASON_CODES,
+  MDNS_SERVICE_TYPE_CODES,
   OUTPUT_STREAM_CODES,
+  PAIRING_METHOD_CODES,
   PAIRING_STATUS_CODES,
   PLATFORM_CODES,
+  PROPERTY_GROUP_CODES,
   TRANSFER_DIRECTION_CODES,
   TRANSFER_STATUS_CODES,
 } from '../src';
@@ -30,27 +33,37 @@ const WORKSPACE = resolve(__dirname, '../../../profiles/adbdeck/workspace/01-sol
 const POOL = readFileSync(resolve(WORKSPACE, 'enum-pool.md'), 'utf8');
 const COMMON = readFileSync(resolve(WORKSPACE, 'common-enums.md'), 'utf8');
 
-/** 解析 markdown：`## <name> …` 下的表格行 `| code | label | … |` */
+/** 表格行 → 单元格（去掉首尾竖线）；不是表格行返回 null */
+function cellsOf(raw: string): string[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('|')) return null;
+  return trimmed.split('|').slice(1, -1).map((c) => c.trim());
+}
+
+const isSeparatorRow = (cells: string[]): boolean => cells.every((c) => /^[-: ]*$/.test(c));
+
+/**
+ * 解析 markdown：`## <name> …` 下的表格行 `| code | label | … |`。
+ * 表头按结构识别（紧跟分隔行 `|---|---|` 的那一行），不按首格文字——枚举值本身可能就叫 `code`（pairing_method）。
+ */
 function parseSections(text: string): Map<string, string[]> {
   const sections = new Map<string, string[]>();
   let current: string | null = null;
-  for (const raw of text.split('\n')) {
-    const header = /^##\s+(\S+)/.exec(raw);
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const header = /^##\s+(\S+)/.exec(lines[i]);
     if (header) {
       current = header[1];
       sections.set(current, []);
       continue;
     }
     if (!current) continue;
-    const cells = raw
-      .trim()
-      .split('|')
-      .slice(1, -1)
-      .map((c) => c.trim());
-    if (cells.length < 2) continue;
-    const code = cells[0];
-    if (!code || code === 'code' || /^[-: ]+$/.test(code)) continue;
-    sections.get(current)!.push(code);
+    const cells = cellsOf(lines[i]);
+    if (!cells || cells.length < 2) continue;
+    if (isSeparatorRow(cells)) continue;
+    const next = i + 1 < lines.length ? cellsOf(lines[i + 1]) : null;
+    if (next && isSeparatorRow(next)) continue;
+    sections.get(current)!.push(cells[0]);
   }
   return sections;
 }
@@ -69,6 +82,8 @@ describe('枚举镜像 ↔ 枚举池（G1-07）', () => {
     ['device_state', DEVICE_STATE_CODES],
     ['connection_mode', CONNECTION_MODE_CODES],
     ['pairing_status', PAIRING_STATUS_CODES],
+    ['pairing_method', PAIRING_METHOD_CODES],
+    ['mdns_service_type', MDNS_SERVICE_TYPE_CODES],
     ['command_status', COMMAND_STATUS_CODES],
     ['activity_source', ACTIVITY_SOURCE_CODES],
     ['activity_type', ACTIVITY_TYPE_CODES],
@@ -82,6 +97,7 @@ describe('枚举镜像 ↔ 枚举池（G1-07）', () => {
     ['adb_source', ADB_SOURCE_CODES],
     ['transfer_status', TRANSFER_STATUS_CODES],
     ['logcat_end_reason', LOGCAT_END_REASON_CODES],
+    ['property_group', PROPERTY_GROUP_CODES],
     ['log_level', LOG_LEVEL_CODES],
     ['output_stream', OUTPUT_STREAM_CODES],
     ['platform', PLATFORM_CODES],
@@ -98,6 +114,11 @@ describe('枚举镜像 ↔ 枚举池（G1-07）', () => {
       expect(new Set(codes).size).toBe(codes.length);
     });
   }
+
+  it('property_group：核心镜像的顺序与池一致（顺序即界面上的分组显示顺序，也是契约 §3.4.4 分组规则的匹配顺序）', () => {
+    expect(PROPERTY_GROUP_CODES).toEqual(pool.get('property_group'));
+    expect(PROPERTY_GROUP_CODES).toHaveLength(13);
+  });
 
   it('android_keycode：常用键 code 与数字键码均与公共枚举一致', () => {
     const text = COMMON.split('## android_keycode')[1]!.split('\n## ')[0]!;

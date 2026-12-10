@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePngSize, rawPrefix } from '../src';
+import { LIMITS, hasPngEnd, parsePngSize, rawPrefix } from '../src';
 import { eventsOf, expectRejection, makeRig, pngBytes } from './helpers';
 
 describe('core.screen.capture（双投递对象，PRD 4.2.1）', () => {
@@ -15,7 +15,9 @@ describe('core.screen.capture（双投递对象，PRD 4.2.1）', () => {
     expect(Array.from(shot.png.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     expect(again.id).not.toBe(shot.id);
     const call = rig.fake.calls.find((c) => c.args.join(' ') === '-s S1 exec-out screencap -p')!;
-    expect(call.opts).toMatchObject({ binary: true, timeoutMs: 10_000 });
+    // 彩色桌面的 PNG（1080×2340 实测 2.66 MB）远超命令输出默认的 1 MB 上限：按截图专用的上限收集
+    expect(call.opts).toMatchObject({ binary: true, timeoutMs: 10_000, maxOutputBytes: LIMITS.screenshotBytes });
+    expect(LIMITS.screenshotBytes).toBeGreaterThan(3 * 1024 * 1024);
     const evt = eventsOf(rig, 'screenshot')[0]!;
     expect(evt.source).toBe('mcp');
     expect(evt.payload).toEqual({ screenshotId: shot.id, serial: 'S1', width: 1080, height: 2400, tookMs: 0, bytes: png.length });
@@ -40,6 +42,22 @@ describe('core.screen.capture（双投递对象，PRD 4.2.1）', () => {
     expect(err.details?.stderr).toContain('device offline');
   });
 
+  it('输出超过上限被截断 → SCR_CAPTURE_INVALID：文件头完好但只收到一部分，不能当成功（真机现象：彩色桌面只显示上半截）', async () => {
+    const rig = makeRig();
+    rig.fake.on('-s S1 exec-out screencap -p', () => ({ stdout: pngBytes(1080, 2340).slice(0, 36), truncated: true }));
+    const err = await expectRejection(rig.core.screen.capture('S1'), 'SCR_CAPTURE_INVALID');
+    expect(err.message).toContain('超过上限');
+    expect(eventsOf(rig, 'screenshot')).toHaveLength(0);
+  });
+
+  it('输出不完整（没有 PNG 结束块，如 screencap 中途退出）→ SCR_CAPTURE_INVALID', async () => {
+    const rig = makeRig();
+    rig.fake.on('-s S1 exec-out screencap -p', () => ({ stdout: pngBytes(1080, 2340).slice(0, 36) }));
+    const err = await expectRejection(rig.core.screen.capture('S1'), 'SCR_CAPTURE_INVALID');
+    expect(err.message).toContain('不完整');
+    expect(eventsOf(rig, 'screenshot')).toHaveLength(0);
+  });
+
   it('超过 10 s → SCR_CAPTURE_TIMEOUT', async () => {
     const rig = makeRig({ timeouts: { screenshot: 15 } });
     rig.fake.on('-s S1 exec-out screencap -p', () => ({ hang: true }));
@@ -62,5 +80,14 @@ describe('core.screen.capture（双投递对象，PRD 4.2.1）', () => {
     expect(parsePngSize(new TextEncoder().encode('not a png at all, really not a png'))).toBeNull();
     expect(rawPrefix(new TextEncoder().encode('hello'))).toBe('hello');
     expect(rawPrefix(new TextEncoder().encode('x'.repeat(500)))).toHaveLength(200);
+    // PNG 数据（含被截断的）不拼文本：拼进消息只会是一串乱码
+    expect(rawPrefix(pngBytes(3, 4).slice(0, 40))).toBe('');
+    expect(rawPrefix(pngBytes(1080, 2340))).toBe('');
+    // 非 PNG 的二进制：只留可读部分
+    expect(rawPrefix(new TextEncoder().encode('\u0000\u0001device offline\u0002\n'))).toBe('device offline');
+    // 结束块：完整夹具为真；掐掉结尾为假
+    expect(hasPngEnd(pngBytes(1080, 2340))).toBe(true);
+    expect(hasPngEnd(pngBytes(1080, 2340).slice(0, -1))).toBe(false);
+    expect(hasPngEnd(new Uint8Array(4))).toBe(false);
   });
 });

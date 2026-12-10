@@ -6,11 +6,14 @@ import type { ErrorDetails } from './errors';
 import type { CoreLogger, Timeouts } from './types';
 import type { EventSink } from './events';
 import { isRunnerError, type RunOptions, type RunResult, type Runner, type RunnerError } from './runner';
+import type { DgramSocketFactory } from './dgram';
 import type { ActivitySourceCode, DeviceStateCode } from './enums';
 import type { Device } from './types';
 
 export interface CoreContext {
   readonly runner: Runner;
+  /** UDP 套接字工厂：只供 core.wireless.discover 使用（P-06：测试注入 fake） */
+  readonly dgram: DgramSocketFactory;
   readonly source: ActivitySourceCode;
   readonly events: EventSink;
   readonly now: () => number;
@@ -100,6 +103,7 @@ export function preview(text: string, maxChars: number): string {
 
 export function buildContext(deps: {
   runner: Runner;
+  dgram: DgramSocketFactory;
   source: ActivitySourceCode;
   events: EventSink;
   now: () => number;
@@ -115,6 +119,7 @@ export function buildContext(deps: {
 
   return {
     runner: deps.runner,
+    dgram: deps.dgram,
     source: deps.source,
     events: deps.events,
     now: deps.now,

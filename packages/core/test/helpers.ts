@@ -4,10 +4,12 @@ import {
   CoreError,
   createCore,
   createEventSink,
+  FakeDgram,
   FakeRunner,
   type ActivityEvent,
   type ActivityTypeCode,
   type Core,
+  type DgramSocketFactory,
   type ErrorCode,
   type Timeouts,
 } from '../src';
@@ -15,6 +17,8 @@ import {
 export interface Rig {
   core: Core;
   fake: FakeRunner;
+  /** 注入的 UDP 套接字工厂（默认 FakeDgram：测试永不打开真实套接字，P-06 / MC-03） */
+  dgram: DgramSocketFactory;
   events: ActivityEvent[];
   logs: string[];
   /** 注入时钟的当前值（ms） */
@@ -27,6 +31,8 @@ export interface RigOptions {
   devices?: Array<{ serial: string; state?: string; model?: string; product?: string }> | null;
   timeouts?: Partial<Timeouts>;
   source?: 'client' | 'mcp';
+  /** UDP 套接字工厂；缺省为 FakeDgram（真实 dgram 永不进入测试） */
+  dgram?: DgramSocketFactory;
 }
 
 export const FAST_TIMEOUts: Partial<Timeouts> = {
@@ -44,8 +50,10 @@ export function makeRig(options: RigOptions = {}): Rig {
   const events: ActivityEvent[] = [];
   const logs: string[] = [];
   let now = 1_700_000_000_000;
+  const dgram = options.dgram ?? new FakeDgram();
   const core = createCore({
     runner: fake,
+    dgram,
     source: options.source ?? 'client',
     adbPath: '/fake/adb',
     events: createEventSink((err, event) => {
@@ -62,6 +70,7 @@ export function makeRig(options: RigOptions = {}): Rig {
   return {
     core,
     fake,
+    dgram,
     events,
     logs,
     tick: () => {
@@ -101,15 +110,16 @@ export async function expectRejection(promise: Promise<unknown>, code: ErrorCode
   return caught;
 }
 
-/** 构造最小合法 PNG 头（签名 + IHDR 宽高），后续填充无效数据不影响宽高解析 */
+/** 构造结构完整的 PNG（签名 + IHDR 宽高 + tail 个填充字节 + IEND 结束块）；填充数据无效，但宽高可解析、文件完整 */
 export function pngBytes(width: number, height: number, tail = 8): Uint8Array {
-  const bytes = new Uint8Array(8 + 8 + 13 + 4 + tail);
+  const bytes = new Uint8Array(8 + 8 + 13 + 4 + tail + 12);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
   const view = new DataView(bytes.buffer);
   view.setUint32(8, 13);
   bytes.set([0x49, 0x48, 0x44, 0x52], 12);
   view.setUint32(16, width);
   view.setUint32(20, height);
+  bytes.set([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82], bytes.length - 12);
   return bytes;
 }
 

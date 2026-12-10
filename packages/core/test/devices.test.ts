@@ -10,6 +10,7 @@ import {
   parseGetprop,
   parseWmSize,
   transportOf,
+  TrackerFramer,
 } from '../src';
 import { eventsOf, expectRejection, lastEvent, makeRig, tick, waitFor } from './helpers';
 
@@ -56,6 +57,7 @@ describe('devices：解析器（PRD 5.2 映射）', () => {
 
   it('getprop / wm size', () => {
     const props = parseGetprop(`[ro.product.model]: [Pixel 8]\r\n[a]: []\r\nnot a prop\r\n`);
+    // parseGetprop 只解析、不查表：返回裸的键值行，不附中文名与分组（标注见 props-meta.test.ts）
     expect(props).toEqual([
       { key: 'ro.product.model', value: 'Pixel 8' },
       { key: 'a', value: '' },
@@ -63,6 +65,41 @@ describe('devices：解析器（PRD 5.2 映射）', () => {
     expect(parseWmSize('Physical size: 1080x2400\n')).toEqual({ width: 1080, height: 2400 });
     expect(parseWmSize('Physical size: 1080x2400\nOverride size: 720x1600\n')).toEqual({ width: 720, height: 1600 });
     expect(parseWmSize('error: no devices found')).toBeNull();
+  });
+
+  it('getprop：值里带换行的属性跨多行，拼成一条、换行原样保留（真机样本 persist.sys.boot.reason.history）', () => {
+    // 采集自联调真机的 adb shell getprop（CRLF），前后各带一条相邻属性
+    const text = [
+      '[persist.sys.boot.reason]: []',
+      '[persist.sys.boot.reason.history]: [reboot,userrequested,1792226294',
+      'reboot,1792212890',
+      'reboot,1792212859]',
+      '[persist.sys.boot_audio.enabled]: [0]',
+    ].join('\r\n');
+    expect(parseGetprop(text)).toEqual([
+      { key: 'persist.sys.boot.reason', value: '' },
+      { key: 'persist.sys.boot.reason.history', value: 'reboot,userrequested,1792226294\nreboot,1792212890\nreboot,1792212859' },
+      { key: 'persist.sys.boot_audio.enabled', value: '0' },
+    ]);
+    // LF 输出（执行器归一换行之后）结果相同
+    expect(parseGetprop(text.replaceAll('\r\n', '\n'))).toEqual(parseGetprop(text));
+  });
+
+  it('getprop 多行值的边界：值以换行开头 / 含空行 / 各行带首尾空白都按原样保留；拼不到收尾的残缺条目跳过；噪声行照旧跳过', () => {
+    expect(parseGetprop('[k]: [\nx]\n[j]: [a\n\nb]\n[h]: [a\n  b  \nc]\n')).toEqual([
+      { key: 'k', value: '\nx' },
+      { key: 'j', value: 'a\n\nb' },
+      { key: 'h', value: 'a\n  b  \nc' },
+    ]);
+    // 开头一行的行尾空白也属于值；行首空白与以前一样被容忍（单行属性的行为不变）
+    expect(parseGetprop('  [f]: [a  \nb]\n  [c]: [3]  \n')).toEqual([
+      { key: 'f', value: 'a  \nb' },
+      { key: 'c', value: '3' },
+    ]);
+    // 输出被截断：拼不到收尾的那一条不产出，也不抛异常
+    expect(parseGetprop('[a]: [1]\n[b]: [2\n3')).toEqual([{ key: 'a', value: '1' }]);
+    // 不在多行值之中的噪声行（提示、报错）照旧跳过
+    expect(parseGetprop('error: device offline\n[c]: [3]\nnot a prop\n')).toEqual([{ key: 'c', value: '3' }]);
   });
 
   it('connect / disconnect 输出分类', () => {
@@ -125,6 +162,76 @@ describe('core.devices.detail', () => {
     const rig = rigWithProps();
     rig.fake.on('-s S1 shell wm size', () => ({ exitCode: 1, stderr: 'Error: Unknown command: size' }));
     expect((await rig.core.devices.detail('S1')).summary.resolution).toBeNull();
+  });
+
+  it('properties 带核心标注的 label / group：常见属性在前（清单顺序），其余保持设备返回顺序；summary 不受重排影响', async () => {
+    const rig = makeRig();
+    rig.fake
+      .on('-s S1 shell getprop', () => ({
+        stdout: [
+          '[dalvik.vm.heapsize]: [512]', // 清单 #52
+          '[init.svc.adbd]: [running]',
+          '[ro.build.version.sdk]: [34]', // 清单 #8
+          '[ro.product.model]: [Pixel 8]', // 清单 #2
+          '[ro.build.version.release]: [14]', // 清单 #7
+          '[ro.product.brand]: [google]', // 清单 #3
+          '[DEVICE_PROVISIONED]: [1]',
+        ].join('\r\n'),
+      }))
+      .on('-s S1 shell wm size', () => ({ stdout: 'Physical size: 1080x2400\r\n' }));
+    const detail = await rig.core.devices.detail('S1');
+    expect(detail.summary).toEqual({
+      model: 'Pixel 8',
+      brand: 'google',
+      androidVersion: '14',
+      sdkLevel: '34',
+      resolution: { width: 1080, height: 2400 },
+    });
+    expect(detail.properties).toEqual([
+      { key: 'ro.product.model', value: 'Pixel 8', label: '型号', group: 'product' },
+      { key: 'ro.product.brand', value: 'google', label: '品牌', group: 'product' },
+      { key: 'ro.build.version.release', value: '14', label: 'Android 版本', group: 'build' },
+      { key: 'ro.build.version.sdk', value: '34', label: 'SDK 级（API 级别）', group: 'build' },
+      { key: 'dalvik.vm.heapsize', value: '512', label: '应用 Java 堆上限', group: 'runtime' },
+      { key: 'init.svc.adbd', value: 'running', group: 'boot' },
+      { key: 'DEVICE_PROVISIONED', value: '1', group: 'other' },
+    ]);
+    // 标注是纯计算：不新增设备读写（仍只有 devices -l / getprop / wm size），不产生活动事件
+    expect(
+      rig.fake.calls
+        .map((c) => c.args.join(' '))
+        .filter((k) => k !== 'version')
+        .sort(),
+    ).toEqual(['-s S1 shell getprop', '-s S1 shell wm size', 'devices -l']);
+    expect(rig.events).toHaveLength(0);
+  });
+
+  it('属性集合以设备实际返回为准：设备没返回清单里的键时不补占位；getprop 无输出（退出码 0）→ properties 为空数组', async () => {
+    const rig = rigWithProps();
+    // 夹具只有 4 个键（都在清单里）：按清单顺序输出，清单其余 48 项不出现
+    const detail = await rig.core.devices.detail('S1');
+    expect(detail.properties.map((p) => p.key)).toEqual(['ro.product.model', 'ro.product.brand', 'ro.build.version.release', 'ro.build.version.sdk']);
+    expect(detail.properties.map((p) => p.label)).toEqual(['型号', '品牌', 'Android 版本', 'SDK 级（API 级别）']);
+    rig.fake.on('-s S1 shell getprop', () => ({ stdout: '' }));
+    const empty = await rig.core.devices.detail('S1');
+    expect(empty.properties).toEqual([]);
+    expect(empty.summary).toEqual({ model: '', brand: '', androidVersion: '', sdkLevel: '', resolution: { width: 1080, height: 2400 } });
+  });
+
+  it('值里带换行的属性照常进入 properties（带分组、无中文名），summary 不受影响', async () => {
+    const rig = makeRig();
+    rig.fake
+      .on('-s S1 shell getprop', () => ({
+        // CRLF 与真机一致：执行器归一换行后交给 parseGetprop
+        stdout: ['[ro.product.model]: [M2102J2SC]', '[persist.sys.boot.reason.history]: [reboot,userrequested,1792226294', 'reboot,1792212859]'].join('\r\n'),
+      }))
+      .on('-s S1 shell wm size', () => ({ stdout: 'Physical size: 1080x2340\n' }));
+    const detail = await rig.core.devices.detail('S1');
+    expect(detail.summary.model).toBe('M2102J2SC');
+    expect(detail.properties).toEqual([
+      { key: 'ro.product.model', value: 'M2102J2SC', label: '型号', group: 'product' },
+      { key: 'persist.sys.boot.reason.history', value: 'reboot,userrequested,1792226294\nreboot,1792212859', group: 'config' },
+    ]);
   });
 
   it('serial 不在列表 → DEV_SERIAL_NOT_FOUND；空 serial → SYS_ARG_INVALID', async () => {
@@ -268,6 +375,57 @@ describe('core.devices.tcpip / usb（O-4）', () => {
   });
 });
 
+describe('TrackerFramer（adb track-devices 的输出：一帧 = 完整设备列表，负载可能跨多行）', () => {
+  const D1 = '192.168.20.14:39201\tdevice'; // 26 字节
+  const D2 = '192.168.20.22:37051\tdevice'; // 26 字节
+  const D2_OFF = '192.168.20.22:37051\toffline'; // 27 字节
+
+  it('单设备列表恰在本行：凑齐即交付并确认帧式', () => {
+    const f = new TrackerFramer();
+    // 001b = 27 = 26 + 被切行器吃掉的结尾换行；采集自 adb 37.0.3（Windows）
+    expect(f.push(`001b${D1}`)).toEqual([D1]);
+    expect(f.mode).toBe('framed');
+    expect(f.push(`001b${D1}`)).toEqual([D1]);
+  });
+
+  it('两台设备的列表跨两行：按帧长拼回完整帧再逐行交付，帧头不残留进序列号（真机复现 0036192.168.20.14:39201）', () => {
+    const f = new TrackerFramer();
+    // 0x36 = 54 = D1(26) + 换行 + D2(26) + 换行；采集自真机（两台设备同时在线）
+    expect(f.push(`0036${D1}`)).toEqual([]);
+    expect(f.push(D2)).toEqual([D1, D2]);
+    expect(f.mode).toBe('framed');
+  });
+
+  it('空帧（0000，列表更新结束标记）没有换行：粘在下一帧前、独自成行、连续两个各记一条', () => {
+    const f = new TrackerFramer();
+    expect(f.push(`0000001c${D2_OFF}`)).toEqual(['', D2_OFF]); // 001c = 28 = 27 + 换行
+    expect(f.push('0000')).toEqual(['']);
+    expect(f.push('00000000')).toEqual(['', '']);
+  });
+
+  it('多行负载前面粘着空帧：先交付空帧，再跨行凑帧', () => {
+    const f = new TrackerFramer();
+    expect(f.push(`00000036${D1}`)).toEqual(['']);
+    expect(f.push(D2)).toEqual([D1, D2]);
+  });
+
+  it('空帧也能确认帧式（真机启动时没有设备会先发 0000）', () => {
+    const f = new TrackerFramer();
+    expect(f.push('0000')).toEqual(['']);
+    expect(f.mode).toBe('framed');
+  });
+
+  it('经典格式（无帧头）：探测期攒住，settle 后原样重放；恰好像帧头的序列号不被误拆', () => {
+    const f = new TrackerFramer();
+    expect(f.push('List of devices attached')).toEqual([]);
+    expect(f.push('S1 device')).toEqual([]);
+    // ABCD 是合法的 USB 序列号形态：被当成帧长（0xabcd）悬置，settle 回退时原样交还
+    expect(f.push('ABCD\tdevice')).toEqual([]);
+    expect(f.settle()).toEqual(['List of devices attached', 'S1 device', 'ABCD\tdevice']);
+    expect(f.push('S2 device')).toEqual(['S2 device']); // 已按经典格式逐行处理
+  });
+});
+
 describe('core.devices.track（C-01-02 / O-2）', () => {
   async function startTrack(rig: ReturnType<typeof makeRig>) {
     const changes: DeviceChangeEvent[] = [];
@@ -328,6 +486,123 @@ describe('core.devices.track（C-01-02 / O-2）', () => {
     expect(changes.map((c) => c.kind)).toEqual(['added', 'tracking', 'removed']);
     expect(changes[2]!.device!.serial).toBe('S1');
     expect(rig.logs.some((l) => l.includes('忽略未知状态'))).toBe(true);
+  });
+
+  it('真实 adb 的输出（带帧长、没有表头）：同一台设备的 offline → device 是同一条记录，空帧不产生事件，启动后发出 tracking', async () => {
+    const rig = makeRig({ devices: [{ serial: '192.168.20.22:42605', model: 'M2102J2SC', product: 'thyme' }] });
+    const { changes, proc } = await startTrack(rig);
+    // 采集自 adb 37.0.3（Windows）：启动时没有设备，0000 粘在 offline 帧前，之后是 device 帧，末尾是设备列表结束标记
+    proc.emitLine('0000001c192.168.20.22:42605\toffline');
+    proc.emitLine('001b192.168.20.22:42605\tdevice');
+    proc.emitLine('0000');
+    await waitFor(() => changes.some((c) => c.kind === 'changed'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changes.filter((c) => c.kind !== 'tracking').map((c) => [c.kind, c.device!.serial, c.device!.state])).toEqual([
+      ['added', '192.168.20.22:42605', 'offline'],
+      ['changed', '192.168.20.22:42605', 'device'],
+    ]);
+    expect(changes.find((c) => c.kind === 'changed')!.device).toMatchObject({ model: 'M2102J2SC', product: 'thyme', transport: 'tcp' });
+    expect(changes.filter((c) => c.kind === 'tracking')).toHaveLength(1);
+  });
+
+  it('断开（采集自 adb 37.0.3）：跟踪器只报离线，而设备列表里已经没有它 → removed，不会一直以离线状态留在列表里', async () => {
+    const rig = makeRig({ devices: [{ serial: '192.168.20.22:42605', model: 'M2102J2SC', product: 'thyme' }] });
+    const { changes, proc } = await startTrack(rig);
+    proc.emitLine('001b192.168.20.22:42605\tdevice');
+    await waitFor(() => changes.some((c) => c.kind === 'added'));
+    // adb disconnect 之后 adb devices -l 不再列出它
+    rig.fake.setDevices([]);
+    proc.emitLine('001c192.168.20.22:42605\toffline');
+    await waitFor(() => changes.some((c) => c.kind === 'removed'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changes.filter((c) => c.kind !== 'tracking').map((c) => [c.kind, c.device!.state])).toEqual([
+      ['added', 'device'],
+      ['removed', 'device'],
+    ]);
+  });
+
+  it('空帧（设备列表结束标记）：以 devices -l 为准对账，移除已经不在列表里的设备', async () => {
+    const rig = makeRig({ devices: [{ serial: 'S1' }, { serial: 'S2' }] });
+    const { changes, proc } = await startTrack(rig);
+    // "S1\tdevice\n" 与 "S2\tdevice\n" 都是 10 字节
+    proc.emitLine('000aS1\tdevice');
+    proc.emitLine('000aS2\tdevice');
+    await waitFor(() => changes.filter((c) => c.kind === 'added').length === 2);
+    rig.fake.setDevices([{ serial: 'S1' }]);
+    proc.emitLine('0000');
+    await waitFor(() => changes.some((c) => c.kind === 'removed'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changes.filter((c) => c.kind === 'removed').map((c) => c.device!.serial)).toEqual(['S2']);
+    expect(changes.filter((c) => c.kind === 'added')).toHaveLength(2);
+  });
+
+  it('两台设备的列表在一帧里跨两行：两台都 added、序列号干净（真机复现：列表出现 0036192.168.20.14:39201）', async () => {
+    const rig = makeRig({
+      devices: [
+        { serial: '192.168.20.14:39201', model: 'V2339A', product: 'PD2156' },
+        { serial: '192.168.20.22:37051', model: 'M2102J2SC', product: 'thyme' },
+      ],
+    });
+    const { changes, proc } = await startTrack(rig);
+    // 采集自真机：0x36 = 两行设备行各带结尾换行（54 字节）；输出按行送来，帧负载跨两行
+    proc.emitLine('0036192.168.20.14:39201\tdevice');
+    proc.emitLine('192.168.20.22:37051\tdevice');
+    await waitFor(() => changes.filter((c) => c.kind === 'added').length === 2);
+    expect(changes.filter((c) => c.kind === 'added').map((c) => c.device!.serial)).toEqual([
+      '192.168.20.14:39201',
+      '192.168.20.22:37051',
+    ]);
+    expect(changes[0]!.device).toMatchObject({ model: 'V2339A', transport: 'tcp', state: 'device' });
+    expect(changes[1]!.device).toMatchObject({ model: 'M2102J2SC', transport: 'tcp', state: 'device' });
+    // 列表更新结束标记：对账以 devices -l 为准，两台都在 → 不产生多余事件
+    proc.emitLine('0000');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changes.filter((c) => c.kind !== 'tracking')).toHaveLength(2);
+  });
+
+  it('断开：一帧列表里两行（另一台转 offline）而 devices -l 已不列它 → removed', async () => {
+    const rig = makeRig({
+      devices: [
+        { serial: '192.168.20.14:39201', model: 'V2339A', product: 'PD2156' },
+        { serial: '192.168.20.22:37051', model: 'M2102J2SC', product: 'thyme' },
+      ],
+    });
+    const { changes, proc } = await startTrack(rig);
+    proc.emitLine('0036192.168.20.14:39201\tdevice');
+    proc.emitLine('192.168.20.22:37051\tdevice');
+    await waitFor(() => changes.filter((c) => c.kind === 'added').length === 2);
+    rig.fake.setDevices([{ serial: '192.168.20.14:39201', model: 'V2339A', product: 'PD2156' }]);
+    // 0x37 = 55：第二台转 offline（+1 字节）；真机断开时采集到的就是这样的两行一帧
+    proc.emitLine('0037192.168.20.14:39201\tdevice');
+    proc.emitLine('192.168.20.22:37051\toffline');
+    await waitFor(() => changes.some((c) => c.kind === 'removed'));
+    // tracking 事件在 settle 定时器上后到，比较时排除
+    const events = changes.filter((c) => c.kind !== 'tracking');
+    expect(events.at(-1)).toMatchObject({ kind: 'removed', device: { serial: '192.168.20.22:37051' } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(events.filter((c) => c.kind === 'removed')).toHaveLength(1);
+  });
+
+  it('两条消息紧挨着到：串行处理，最终状态是后到的 device（各消息各自查设备列表，并行不保证先后）', async () => {
+    const rig = makeRig();
+    let calls = 0;
+    rig.fake.on('devices -l', () => {
+      calls += 1;
+      // offline 消息触发的那次查询慢，device 消息触发的快
+      return {
+        stdout: 'List of devices attached\n192.168.20.22:42605\tdevice product:thyme model:M2102J2SC device:thyme transport_id:9\n',
+        ...(calls === 1 ? { delayMs: 15 } : {}),
+      };
+    });
+    const { changes, proc } = await startTrack(rig);
+    proc.emitLine('001c192.168.20.22:42605\toffline');
+    proc.emitLine('001b192.168.20.22:42605\tdevice');
+    await waitFor(() => changes.some((c) => c.kind === 'changed'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(changes.filter((c) => c.kind !== 'tracking').map((c) => [c.kind, c.device!.state])).toEqual([
+      ['added', 'offline'],
+      ['changed', 'device'],
+    ]);
   });
 
   it('进程崩溃：按退避重启；连续 5 次失败后暂停并发 untracked；重新订阅可恢复', async () => {

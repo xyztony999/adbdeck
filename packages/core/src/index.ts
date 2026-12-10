@@ -1,5 +1,5 @@
 // @adbdeck/core —— adbdeck 共享核心（D3 契约 device-console-mcp.md §4.4.2 的全部 core.* 能力）。
-// 零运行时依赖（MC-02）；全部 adb 调用只经本包（P-01）；测试注入 fake 执行器（P-06）。
+// 零运行时依赖（MC-02）；全部 adb 调用只经本包（P-01）；测试注入 fake 执行器 / fake 套接字（P-06）。
 
 export const CORE_NAME = '@adbdeck/core';
 
@@ -11,7 +11,26 @@ export * from './errors';
 export * from './constants';
 export * from './events';
 export * from './runner';
+export * from './dgram';
+export * from './mdns';
 export * from './platform';
+// 系统属性注释规则（契约 §3.4.4）：常量表 + annotateProperty / annotateProperties + 分组显示顺序 PROPERTY_GROUPS
+export * from './props-meta';
+// APK 显示名解析链（契约 §4.4.2 core.apps.label 实现要点②）：ZIP / AXML / ARSC 纯 JS 解析（MC-02）；
+// 区间读取数（要点①）：readZipCentralDirectoryFromTail / zipEntryDataStart / zipEntryContent / resolveApkLabelFromParts
+export {
+  ApkParseError,
+  parseManifestLabel,
+  parseStringPool,
+  readApkDisplayName,
+  readZipArchive,
+  readZipCentralDirectoryFromTail,
+  resolveApkLabelFromParts,
+  resolveResourceString,
+  zipEntryContent,
+  zipEntryDataStart,
+} from './apk';
+export type { ManifestLabel, ZipTailEntry, ZipTailInfo } from './apk';
 
 export { parseAdbVersion } from './env';
 export {
@@ -24,9 +43,11 @@ export {
   parseGetprop,
   parseWmSize,
   transportOf,
+  TrackerFramer,
 } from './devices';
 export { classifyPairOutput, validatePairArgs } from './pair';
-export { parsePngSize, rawPrefix } from './screen';
+export { createServiceCollector, validateDiscoverArgs } from './wireless';
+export { hasPngEnd, parsePngSize, rawPrefix } from './screen';
 export { escapeInputText, isAsciiPrintable, resolveKeyCode } from './input';
 export {
   classifyStartOutput,

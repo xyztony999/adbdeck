@@ -10,9 +10,17 @@ export type DeviceStateCode = (typeof DEVICE_STATE_CODES)[number];
 export const CONNECTION_MODE_CODES = ['usb', 'wireless_pairing', 'wireless_tcpip'] as const;
 export type ConnectionModeCode = (typeof CONNECTION_MODE_CODES)[number];
 
-/** pairing_status（枚举池） */
-export const PAIRING_STATUS_CODES = ['idle', 'pairing', 'paired', 'connecting', 'failed'] as const;
+/** pairing_status（枚举池）：配对流程状态；pairing / connecting 等进度态只作界面进度，不进入返回结构（契约 D-04） */
+export const PAIRING_STATUS_CODES = ['idle', 'waiting', 'pairing', 'paired', 'discovering', 'connecting', 'failed'] as const;
 export type PairingStatusCode = (typeof PAIRING_STATUS_CODES)[number];
+
+/** pairing_method（枚举池，v1.2 新登记）：配对方式——code 配对码（两端可用）/ qr 二维码（仅桌面端） */
+export const PAIRING_METHOD_CODES = ['code', 'qr'] as const;
+export type PairingMethodCode = (typeof PAIRING_METHOD_CODES)[number];
+
+/** mdns_service_type（枚举池，v1.2 新登记）：无线调试服务类型，MdnsService.serviceType 与 core.wireless.discover 的 services 参数 */
+export const MDNS_SERVICE_TYPE_CODES = ['pairing', 'connect'] as const;
+export type MdnsServiceTypeCode = (typeof MDNS_SERVICE_TYPE_CODES)[number];
 
 /** command_status（枚举池） */
 export const COMMAND_STATUS_CODES = ['running', 'succeeded', 'failed', 'timeout', 'cancelled'] as const;
@@ -65,6 +73,10 @@ export type TransferStatusCode = (typeof TRANSFER_STATUS_CODES)[number];
 /** logcat_end_reason（枚举池） */
 export const LOGCAT_END_REASON_CODES = ['stopped', 'replaced', 'device_lost', 'host_exit', 'error'] as const;
 export type LogcatEndReasonCode = (typeof LOGCAT_END_REASON_CODES)[number];
+
+/** property_group（枚举池，v1.5 新登记）：系统属性分组；顺序即界面上的分组显示顺序，也是契约 §3.4.4 分组规则的匹配顺序（先匹配者优先） */
+export const PROPERTY_GROUP_CODES = ['build', 'hardware', 'product', 'boot', 'storage', 'services', 'network', 'media', 'runtime', 'debug', 'vendor', 'config', 'other'] as const;
+export type PropertyGroupCode = (typeof PROPERTY_GROUP_CODES)[number];
 
 /** log_level（公共枚举）：由低到高 */
 export const LOG_LEVEL_CODES = ['V', 'D', 'I', 'W', 'E', 'F'] as const;

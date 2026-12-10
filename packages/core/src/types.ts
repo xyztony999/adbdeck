@@ -17,10 +17,13 @@ import type {
   InputTypeCode,
   LogcatEndReasonCode,
   LogLevelCode,
+  MdnsServiceTypeCode,
   OutputStreamCode,
+  PropertyGroupCode,
   TransferDirectionCode,
   TransferStatusCode,
 } from './enums';
+import type { DgramSocketFactory } from './dgram';
 import type { EventSink } from './events';
 import type { Runner } from './runner';
 import type { ErrorCode } from './errors';
@@ -59,11 +62,23 @@ export interface Device {
   product: string;
 }
 
-/** 设备属性（值对象）：getprop 行 */
+/**
+ * 设备属性（值对象）：getprop 行 + 核心按键名标注的两项派生信息（契约 §3.4.4 属性注释规则，ADR-018）。
+ * 原始键值原样保留；label / group 由 props-meta.ts 的纯函数给出，不持久化、不新增设备读写。
+ */
 export interface DeviceProperty {
+  /** 原始键 */
   key: string;
+  /** 原始值 */
   value: string;
+  /** 常见属性的中文名；键在契约 §3.4.4 常见属性清单内才有，否则省略该字段 */
+  label?: string;
+  /** property_group 的 code；每条属性恰有一个，按契约 §3.4.4 分组规则判定（先匹配者优先） */
+  group: PropertyGroupCode;
 }
+
+/** getprop 的原始键值行（未标注）：解析器 parseGetprop 的返回形态；标注后即 DeviceProperty */
+export type RawProperty = Pick<DeviceProperty, 'key' | 'value'>;
 
 /** 应用（实体） */
 export interface AppInfo {
@@ -355,10 +370,52 @@ export interface PairResult {
   port: number;
 }
 
+/** 无线服务发现的浏览模式：window = 窗口结束返回全部（默认）；first = 首个服务到达即返回 */
+export type DiscoverMode = 'window' | 'first';
+
+/** mDNS 服务条目（值对象）：发现结果，不持久化 */
+export interface MdnsService {
+  /** mDNS 服务实例名（如 adb-XXXX-YYYY），不含 `._adb-tls-…` 后缀 */
+  name: string;
+  /** pairing 的端口为配对端口（只用于 adb pair）；connect 的端口为连接端口（用于 adb connect） */
+  serviceType: MdnsServiceTypeCode;
+  /** A 记录的 IP；缺则取应答报文源地址 */
+  host: string;
+  port: number;
+}
+
+/** 无线服务发现结果（尽力而为，永不因环境 reject——契约 1.3 D-12） */
+export interface DiscoverResult {
+  /** 去重后的服务条目（键 = serviceType + name），按发现顺序 */
+  services: MdnsService[];
+  /** true = 无法监听局域网发现服务（套接字创建 / 绑定 / 组播加入失败、无网络），此时 services 必为空 */
+  unavailable: boolean;
+  /** 实际扫描时长（ms） */
+  scannedMs: number;
+}
+
+/** core.wireless.discover 参数（契约 §4.4.2） */
+export interface WirelessDiscoverOptions {
+  /** 要发现的服务类型，默认 pairing + connect */
+  services?: MdnsServiceTypeCode[];
+  /** 浏览窗口 1–120 000 ms，默认 5 000 */
+  timeoutMs?: number;
+  mode?: DiscoverMode;
+  /** 取消 → 立即以已发现的部分 resolve */
+  signal?: AbortSignal;
+}
+
 export interface AppListResult {
   items: AppInfo[];
   /** 部分包的版本信息未解析完 */
   partial: boolean;
+}
+
+/** core.apps.label 返回：单个应用的显示名（契约 §4.4.2，D-14；缓存不在核心，渲染层会话内存） */
+export interface AppLabel {
+  package: string;
+  /** APK 内声明的显示名：manifest label 字面量，或 resources.arsc 默认配置字符串（无默认取任意配置） */
+  name: string;
 }
 
 export interface AppOpResult {
@@ -408,6 +465,12 @@ export interface CoreInstanceOptions {
   events?: EventSink;
   /** 时钟注入（测试），返回毫秒 epoch */
   now?: () => number;
+  /**
+   * UDP 套接字工厂 `{ createSocket(): DgramSocketLike }`（契约 §4.4.2）；默认 Node dgram，只供 core.wireless.discover 使用；测试注入 fake（P-06）。
+   * 注入的套接字只需契约列出的成员，但须按 DgramSocketLike 的同步语义工作（bind 返回即已绑定、失败同步抛出）——
+   * node:dgram 的 Socket 本身是异步的，默认实现经 NodeDgramSocket 适配后才满足。
+   */
+  dgram?: DgramSocketFactory;
   /** 日志出口（默认写 stderr） */
   log?: CoreLogger;
   /** 超时覆盖（测试用；字段见 constants.ts TIMEOUTS） */
@@ -439,6 +502,8 @@ export interface Timeouts {
   screenshot: number;
   input: number;
   appList: number;
+  /** 显示名解析整体（core.apps.label 拉取 + 解析的上限） */
+  appLabel: number;
   install: number;
   uninstall: number;
   appStart: number;
@@ -455,6 +520,10 @@ export interface Timeouts {
   trackStable: number;
   /** track-devices 重启退避序列；连续失败达到序列长度后暂停 */
   trackBackoff: number[];
+  /** 契约外补充（§3.4.3 尚未登记）：无线服务发现窗口内首次重发 PTR 查询的间隔（之后逐次加倍） */
+  mdnsRequeryMs: number;
+  /** 契约外补充（§3.4.3 尚未登记）：无线服务发现 PTR 查询重发间隔的上限 */
+  mdnsRequeryMaxMs: number;
 }
 
 export interface Core {
@@ -475,6 +544,9 @@ export interface Core {
   readonly pair: {
     start(params: { host: string; port: number; code: string }): Promise<PairResult>;
   };
+  readonly wireless: {
+    discover(options?: WirelessDiscoverOptions): Promise<DiscoverResult>;
+  };
   readonly screen: {
     capture(serial: string): Promise<Screenshot>;
   };
@@ -486,6 +558,7 @@ export interface Core {
   };
   readonly apps: {
     list(params: { serial: string; scope?: AppScopeCode; keyword?: string }): Promise<AppListResult>;
+    label(params: { serial: string; pkg: string }): Promise<AppLabel>;
     install(params: { serial: string; apk: string; replace?: boolean }): Promise<AppOpResult>;
     uninstall(params: { serial: string; pkg: string }): Promise<AppOpResult>;
     start(params: { serial: string; pkg: string; component?: string }): Promise<AppOpResult>;

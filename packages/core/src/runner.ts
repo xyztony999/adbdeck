@@ -370,6 +370,8 @@ export interface FakeResponse {
   hang?: boolean;
   /** 模拟启动失败：Node 错误码（如 ENOENT） */
   spawnError?: string;
+  /** 模拟输出超过上限被截断 */
+  truncated?: boolean;
   delayMs?: number;
 }
 
@@ -523,7 +525,7 @@ export class FakeRunner implements Runner {
       stdout: normalizeNewlines(stdoutText),
       stderr: normalizeNewlines(res.stderr ?? ''),
       stdoutBytes: res.stdout instanceof Uint8Array ? res.stdout : null,
-      truncated: false,
+      truncated: res.truncated ?? false,
     };
     if (res.hang) {
       return new Promise<RunResult>((resolve) => {

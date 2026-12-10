@@ -7,6 +7,7 @@ import { DEVICE_STATE_CODES, isCodeOf } from './enums';
 import type { DeviceStateCode, DeviceTransportCode } from './enums';
 import { createActivityEvent } from './events';
 import { assertInteger, assertNonEmptyString, isoNow, runAdb, sleep, type CoreContext } from './context';
+import { annotateProperties } from './props-meta';
 import type { LongProcess } from './runner';
 import type {
   ConnectionMode,
@@ -14,8 +15,8 @@ import type {
   Device,
   DeviceChangeEvent,
   DeviceDetail,
-  DeviceProperty,
   DisconnectResult,
+  RawProperty,
   TcpipResult,
   UsbSwitchResult,
 } from './types';
@@ -93,15 +94,153 @@ export function parseDevicesOutput(text: string): Device[] {
   return parseDevicesOutputWithSkips(text).devices;
 }
 
-/** `adb shell getprop` 行：`[key]: [value]` */
-export function parseGetprop(text: string): DeviceProperty[] {
-  const props: DeviceProperty[] = [];
+/**
+ * adb track-devices 的输出帧式解析（含经典格式回退）。
+ *
+ * 协议（adb 37.0.3 实测）：每帧 = 4 位十六进制帧长（负载字节数，含负载结尾的换行）+ 负载；
+ * 负载是**当前完整设备列表**（经典 `adb devices` 格式：`serial\tstate`，每行一台，设备 ≥ 2 时
+ * 负载跨多行），每次列表更新以空帧（0000，负载为空）收尾。空帧没有换行，会粘在下一帧的帧头前。
+ *
+ * 长驻进程的输出按行送来（行尾换行已被切行器吃掉）。此前按「一行 = 若干空帧 + 至多一条消息」
+ * 处理，单设备时恰好成立；设备 ≥ 2 时帧长比首行长、按单行校验必然失败，帧头 4 个十六进制
+ * 字符就残留进序列号（真机复现：设备列表出现 `0036192.168.20.14:39201`）。这里按帧长把跨行
+ * 负载拼回完整帧再逐行交付。
+ *
+ * 帧式与经典格式（个别 adb 变体把 `adb devices` 的输出直接打在 track-devices 上）无法从单行
+ * 区分——经典格式的序列号可能恰好是 4 位十六进制（如 USB 序列号 ABCD3F42）——所以进程启动后
+ * 先探测：攒住原始行，凑齐任意一帧（含空帧）即确认帧式；trackSettle 毫秒仍没凑齐任何帧 →
+ * 经典格式，原始行原样逐行处理。探测期的悬置帧（十六进制序列号会把「帧长」算成大数）由
+ * 回退兜底，不会吞掉设备行。
+ */
+export class TrackerFramer {
+  /** 帧内剩余的协议字节数；每行按 内容字节数 + 1（被切行器吃掉的换行）计。null = 不在帧内 */
+  private need: number | null = null;
+  private parts: string[] = [];
+  /** 探测期攒住的原始行（确认经典格式后原样重放） */
+  private probeLines: string[] = [];
+  /** probe = 探测中；framed = 已确认帧式；classic = 已确认经典格式 */
+  mode: 'probe' | 'framed' | 'classic' = 'probe';
+
+  /** 输入一行；返回这一行产出的消息（负载里的一行设备行，'' = 空帧；经典格式 = 原样）。探测期返回 [] */
+  push(line: string): string[] {
+    if (this.mode === 'classic') return [line];
+    const out: string[] = [];
+    const sawFrame = this.consume(line, out);
+    if (this.mode === 'probe') {
+      this.probeLines.push(line);
+      if (!sawFrame) return [];
+      // 凑齐了一帧（含空帧）→ 确认帧式，补交付探测期攒下的消息
+      this.mode = 'framed';
+      this.probeLines = [];
+      return out;
+    }
+    return out;
+  }
+
+  /** 探测静默超时：仍未凑齐任何帧 → 按经典格式逐行处理；返回要重放的原始行（已确认时返回 []） */
+  settle(): string[] {
+    if (this.mode !== 'probe') return [];
+    this.mode = 'classic';
+    const lines = this.probeLines;
+    this.probeLines = [];
+    this.reset();
+    return lines;
+  }
+
+  private reset(): void {
+    this.need = null;
+    this.parts = [];
+  }
+
+  /** 推进一行；返回是否凑齐了帧（含空帧）。凑齐的消息与透传的经典行按到达顺序进 out */
+  private consume(line: string, out: string[]): boolean {
+    let rest = line;
+    let sawFrame = false;
+    for (;;) {
+      if (this.need !== null) {
+        // 帧内：整行都是负载内容；行尾换行已被切行器吃掉，按 1 字节计
+        this.parts.push(rest);
+        this.need -= rest.length + 1;
+        rest = '';
+        if (this.need === 0) {
+          for (const message of this.parts.join('\n').split('\n')) out.push(message);
+          this.reset();
+          sawFrame = true;
+        } else if (this.need < 0) {
+          // 帧长与实际输出对不上（不该发生）：丢弃悬置帧，等下一个帧头
+          this.reset();
+        }
+        return sawFrame;
+      }
+      const head = /^([0-9a-fA-F]{4})([\s\S]*)$/.exec(rest);
+      if (!head) {
+        // 经典行（表头、`*` 行、`serial state`）透传
+        if (rest.length > 0) out.push(rest);
+        return sawFrame;
+      }
+      const frameLength = Number.parseInt(head[1], 16);
+      const body = head[2] ?? '';
+      if (frameLength === 0) {
+        // 空帧 = 设备列表结束标记
+        out.push('');
+        sawFrame = true;
+        rest = body;
+        if (rest.length === 0) return sawFrame;
+        continue;
+      }
+      // 完整的一帧恰在本行（单设备列表）：帧长比本行剩余内容多 1（结尾换行已被切行器吃掉）
+      if (frameLength === body.length + 1) {
+        out.push(body);
+        return true;
+      }
+      if (frameLength <= body.length) {
+        // 帧长比负载还短：违例（帧长对不上且为负），整行按经典行透传
+        out.push(rest);
+        return sawFrame;
+      }
+      // 帧长比首行长 → 多行负载，跨行凑齐；也可能是经典格式的十六进制序列号（帧长是乱值，
+      // 探测期由 settle 回退兜底，帧式确认后由 need < 0 的违例分支丢弃）
+      this.need = frameLength - (body.length + 1);
+      this.parts = [body];
+      return sawFrame;
+    }
+  }
+}
+
+/** getprop 的一条属性：`[key]: [value]`（值里没有换行时正好一行） */
+const PROPERTY_LINE = /^\[(.+)\]: \[(.*)\]$/;
+/** 一条属性的开头：值里带换行时右括号落在后面的行上，这一行只到 `[value…` */
+const PROPERTY_HEAD = /^\[(.+)\]: \[(.*)$/;
+
+/**
+ * `adb shell getprop` 把每条属性打印成 `[key]: [value]`。只负责解析、不查表——中文名与分组的标注见 props-meta.ts。
+ * 值里带换行的属性（如 persist.sys.boot.reason.history）跨多行：从开头一行起到以 `]` 收尾的行为止拼成一条，
+ * 值里的换行与各行首尾空白原样保留。不像属性行的行、拼不到收尾的残缺条目跳过；
+ * 值的第一行恰好以 `]` 结尾时文本上无法与单行属性区分，仍按单行属性处理。
+ */
+export function parseGetprop(text: string): RawProperty[] {
+  const props: RawProperty[] = [];
+  let pending: { key: string; lines: string[] } | null = null;
   for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    if (line.length === 0) continue;
-    const match = /^\[(.+)\]: \[(.*)\]$/.exec(line);
-    if (!match) continue;
-    props.push({ key: match[1], value: match[2] });
+    // 行尾的 \r（CRLF 输入）不是内容，先去掉
+    const line = raw.replace(/\r+$/, '');
+    if (pending) {
+      const closed = line.endsWith(']');
+      pending.lines.push(closed ? line.slice(0, -1) : line);
+      if (closed) {
+        props.push({ key: pending.key, value: pending.lines.join('\n') });
+        pending = null;
+      }
+      continue;
+    }
+    const match = PROPERTY_LINE.exec(line.trim());
+    if (match) {
+      props.push({ key: match[1], value: match[2] });
+      continue;
+    }
+    // 开头一行只去行首空白：值的第一段一直到行尾，行尾空白属于值
+    const head = PROPERTY_HEAD.exec(line.trimStart());
+    if (head) pending = { key: head[1], lines: [head[2]] };
   }
   return props;
 }
@@ -172,6 +311,9 @@ export function createDevices(ctx: CoreContext) {
   let snapshot = false;
   let sawHeader = false;
   let snapshotLines: string[] = [];
+  // 消息处理队列（见 enqueue）
+  let applying: Promise<void> = Promise.resolve();
+  let trackingAnnounced = false;
 
   const emit = (e: Omit<DeviceChangeEvent, 'at'>): void => {
     const event: DeviceChangeEvent = { ...e, at: isoNow(ctx) };
@@ -182,6 +324,13 @@ export function createDevices(ctx: CoreContext) {
         ctx.log.error(`track subscriber error: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+  };
+
+  /** 每个跟踪进程只发一次 tracking（重启后的新进程重新发） */
+  const announceTracking = (): void => {
+    if (trackingAnnounced) return;
+    trackingAnnounced = true;
+    emit({ kind: 'tracking' });
   };
 
   const clearTimers = (): void => {
@@ -203,7 +352,18 @@ export function createDevices(ctx: CoreContext) {
     snapshot = false;
     sawHeader = false;
     snapshotLines = [];
+    applying = Promise.resolve();
+    trackingAnnounced = false;
     if (p) void p.kill().catch(() => undefined);
+  };
+
+  const removeKnown = (serial: string): void => {
+    const prev = known.get(serial);
+    known.delete(serial);
+    if (prev) {
+      emit({ kind: 'removed', device: prev });
+      ctx.deviceLost(serial);
+    }
   };
 
   const applyLine = async (line: string): Promise<void> => {
@@ -213,12 +373,7 @@ export function createDevices(ctx: CoreContext) {
     if (!serial) return;
     if (state === undefined) {
       // 只有 serial 的行 = 设备移除
-      const prev = known.get(serial);
-      known.delete(serial);
-      if (prev) {
-        emit({ kind: 'removed', device: prev });
-        ctx.deviceLost(serial);
-      }
+      removeKnown(serial);
       return;
     }
     if (!isCodeOf(DEVICE_STATE_CODES, state)) {
@@ -230,9 +385,11 @@ export function createDevices(ctx: CoreContext) {
     let model = prev?.model ?? '';
     let product = prev?.product ?? '';
     // 与 adb-devices 合并型号信息；失败则沿用上次已知值
+    let listed: boolean | null = null;
     try {
       const all = await list();
       const found = all.find((d) => d.serial === serial);
+      listed = found !== undefined;
       if (found) {
         model = found.model;
         product = found.product;
@@ -240,10 +397,38 @@ export function createDevices(ctx: CoreContext) {
     } catch {
       // 合并失败不影响事件
     }
+    // 跟踪器报它离开了 device，而 devices -l 已经不列它：它已被移除。
+    // adb 在设备断开后只补发一帧设备列表（以空帧收尾），不单独通知移除了谁
+    if (listed === false && state !== 'device') {
+      removeKnown(serial);
+      return;
+    }
     const device = makeDevice({ serial, state, model, product });
     known.set(serial, device);
     emit({ kind: prev ? 'changed' : 'added', device });
     if (device.state !== 'device') ctx.deviceLost(serial);
+  };
+
+  /** 空帧（设备列表结束标记）之后的对账：以 devices -l 为准移除已经不在列表里的设备。查询失败则保持现状 */
+  const reconcileRemoved = async (): Promise<void> => {
+    let current: Device[];
+    try {
+      current = await list();
+    } catch {
+      return;
+    }
+    for (const serial of Array.from(known.keys())) {
+      if (!current.some((d) => d.serial === serial)) removeKnown(serial);
+    }
+  };
+
+  /** 消息逐条串行处理：真机连接 / 断开时 offline 与 device 两条消息紧挨着到，并行处理不保证先后 */
+  const enqueue = (gen: number, task: () => Promise<void>): void => {
+    applying = applying
+      .then(() => (gen === generation ? task() : undefined))
+      .catch((err: unknown) => {
+        ctx.log.error(`track-devices 处理消息失败：${err instanceof Error ? err.message : String(err)}`);
+      });
   };
 
   const onExit = (gen: number, info: { exitCode: number | null }): void => {
@@ -278,8 +463,9 @@ export function createDevices(ctx: CoreContext) {
     restartTimer.unref?.();
   };
 
-  const onLine = (gen: number, line: string): void => {
-    if (gen !== generation) return;
+  const framer = new TrackerFramer();
+
+  const onMessage = (gen: number, line: string): void => {
     if (line.trim() === 'List of devices attached') {
       snapshot = true;
       sawHeader = true;
@@ -287,28 +473,47 @@ export function createDevices(ctx: CoreContext) {
       scheduleSettle(gen);
       return;
     }
-    if (line.length === 0 || line.startsWith('*')) return;
+    if (line.startsWith('*')) return;
+    if (line.length === 0) {
+      // 空帧 = 设备列表结束标记（经典格式里是空行）：adb 不单独通知移除了谁，以 devices -l 为准对账
+      if (!snapshot) enqueue(gen, reconcileRemoved);
+      return;
+    }
     if (snapshot) {
       snapshotLines.push(line);
       scheduleSettle(gen);
       return;
     }
-    void applyLine(line);
+    enqueue(gen, () => applyLine(line));
   };
 
-  // 首轮快照没有结束标记：输出静默 trackSettle ms 视为快照结束，随后发出 tracking
+  const onLine = (gen: number, raw: string): void => {
+    if (gen !== generation) return;
+    for (const message of framer.push(raw)) onMessage(gen, message);
+    // 探测期：有输出就推迟经典格式回退（回退只在真正的静默后发生）
+    if (framer.mode === 'probe') scheduleSettle(gen);
+  };
+
+  // 输出静默 trackSettle ms 后触发：带表头（首轮快照没有结束标记）= 快照结束；
+  // 不带表头（真实 adb track-devices 没有表头）= 进程已在正常跟踪。两种情况都随后发出 tracking
   const scheduleSettle = (gen: number): void => {
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = setTimeout(() => {
       settleTimer = undefined;
-      if (gen !== generation || !snapshot) return;
+      if (gen !== generation) return;
+      // 探测静默超时：没凑齐任何帧 → 经典格式，攒住的原始行逐行重放（可能带表头，走快照流程）
+      for (const message of framer.settle()) onMessage(gen, message);
+      if (!snapshot) {
+        announceTracking();
+        return;
+      }
       snapshot = false;
       const lines = snapshotLines;
       snapshotLines = [];
       void (async () => {
         for (const l of lines) await applyLine(l);
         if (gen !== generation) return;
-        emit({ kind: 'tracking' });
+        announceTracking();
       })();
     }, ctx.timeouts.trackSettle);
     settleTimer.unref?.();
@@ -351,13 +556,19 @@ export function createDevices(ctx: CoreContext) {
       return;
     }
     const current = proc;
-    void current.started.catch((err: Error) => {
-      if (gen !== generation) return;
-      proc = null;
-      paused = true;
-      ctx.log.warn(`track-devices 启动失败：${err.message}（DEV_TRACK_UNAVAILABLE）`);
-      emit({ kind: 'untracked' });
-    });
+    trackingAnnounced = false;
+    void current.started
+      .then(() => {
+        if (gen !== generation) return;
+        scheduleSettle(gen);
+      })
+      .catch((err: Error) => {
+        if (gen !== generation) return;
+        proc = null;
+        paused = true;
+        ctx.log.warn(`track-devices 启动失败：${err.message}（DEV_TRACK_UNAVAILABLE）`);
+        emit({ kind: 'untracked' });
+      });
     void current.exited.then((info) => onExit(gen, info));
   };
 
@@ -396,14 +607,15 @@ export function createDevices(ctx: CoreContext) {
         throw new CoreError('DEV_STATE_OFFLINE', `设备 ${serial} 离线（offline）`, { serial });
       }
     }
-    const properties = parseGetprop(propsRun.stdout);
-    if (properties.length === 0 && propsRun.exitCode !== 0) {
+    const rawProps = parseGetprop(propsRun.stdout);
+    if (rawProps.length === 0 && propsRun.exitCode !== 0) {
       throw new CoreError('SYS_INTERNAL_ERROR', `getprop 退出码 ${propsRun.exitCode}：${propsRun.stderr.trim()}`, {
         exitCode: propsRun.exitCode,
         raw: propsRun.stderr.trim(),
       });
     }
-    const get = (key: string): string => properties.find((p) => p.key === key)?.value ?? '';
+    // summary 按键从解析结果取值，不受 properties 的重排（常见属性在前）影响
+    const get = (key: string): string => rawProps.find((p) => p.key === key)?.value ?? '';
     return {
       serial,
       summary: {
@@ -413,7 +625,8 @@ export function createDevices(ctx: CoreContext) {
         sdkLevel: get('ro.build.version.sdk'),
         resolution: sizeRun.exitCode === 0 ? parseWmSize(sizeRun.stdout) : null,
       },
-      properties,
+      // 每条附中文名（仅常见属性）与分组，常见属性在前（契约 §3.4.4；设备没返回的键不补占位）
+      properties: annotateProperties(rawProps),
     };
   }
 

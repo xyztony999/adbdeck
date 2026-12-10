@@ -1,14 +1,23 @@
-// core.apps.* —— 应用列表 / 安装 / 卸载 / 启动 / 停止（PRD 4.2.4–4.2.6，契约 §4.4.2）。
+// core.apps.* —— 应用列表 / 显示名 / 安装 / 卸载 / 启动 / 停止（PRD 4.2.4–4.2.6，契约 §4.4.2）。
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {
+  APK_MANIFEST_ENTRY,
+  APK_RESOURCES_ENTRY,
+  parseManifestLabel,
+  resolveResourceString,
+  zipEntryContent,
+  zipEntryDataStart,
+} from './apk';
+import { readZipCentralDirectoryFromTail, type ZipTailInfo } from './apk';
 import { LIMITS } from './constants';
 import { CoreError, argError } from './errors';
 import { isCodeOf, APP_SCOPE_CODES } from './enums';
 import type { AppActionCode, AppScopeCode } from './enums';
 import { createActivityEvent } from './events';
 import { assertNonEmptyString, isoNow, runAdb, type CoreContext } from './context';
-import type { AppInfo, AppListResult, AppOpResult } from './types';
+import type { AppInfo, AppLabel, AppListResult, AppOpResult } from './types';
 
 // ---------------------------------------------------------------------------
 // 解析器
@@ -115,6 +124,10 @@ export function createApps(ctx: CoreContext) {
     ctx.events.emit(createActivityEvent('app', ctx.source, isoNow(ctx), serial, { action, serial, package: pkg, ok, message }));
   };
 
+  // core.apps.label 的进程内去重（契约实现要点①）：同包并发请求复用进行中的 Promise，只拉取与解析一次。
+  // 显示名随 APK 变化，缓存不在核心（要点④）——请求结束后即移除，只挡住真正并发的重复拉取。
+  const labelInflight = new Map<string, Promise<AppLabel>>();
+
   async function list(params: { serial: string; scope?: AppScopeCode; keyword?: string }): Promise<AppListResult> {
     const serial = assertNonEmptyString(params.serial, 'serial');
     const scope = params.scope ?? 'third_party';
@@ -170,6 +183,141 @@ export function createApps(ctx: CoreContext) {
       return { package: pkg, name: pkg, ...info, system };
     });
     return { items: infos, partial };
+  }
+
+  /** 按需解析单个应用的显示名（契约 §4.4.2 core.apps.label，#15a：桌面端专用，无对应 MCP 工具）；不产生活动事件 */
+  async function label(params: { serial: string; pkg: string }): Promise<AppLabel> {
+    const serial = assertNonEmptyString(params.serial, 'serial');
+    const pkg = assertNonEmptyString(params.pkg, 'pkg');
+    await ctx.assertDeviceReady(serial);
+    const key = `${serial}\u0000${pkg}`;
+    const inflight = labelInflight.get(key);
+    if (inflight) return inflight;
+    const task = resolveLabel(serial, pkg).finally(() => {
+      labelInflight.delete(key);
+    });
+    labelInflight.set(key, task);
+    return task;
+  }
+
+  /** 单次解析：`pm path` 取 base.apk → pull 到系统临时目录（用完即删）→ 纯 JS 解析链（D-14 / D0 R-N5） */
+  async function resolveLabel(serial: string, pkg: string): Promise<AppLabel> {
+    const deadline = ctx.now() + ctx.timeouts.appLabel;
+    const remainingMs = (): number => deadline - ctx.now();
+    const fail = (
+      code: 'APP_LABEL_NOT_FOUND' | 'APP_LABEL_FAILED' | 'APP_LABEL_PARSE_FAILED' | 'APP_LABEL_TIMEOUT' | 'SYS_INTERNAL_ERROR',
+      message: string,
+      details?: Record<string, unknown>,
+    ): never => {
+      throw new CoreError(code, message, { serial, pkg, ...details });
+    };
+
+    // 1) pm path：split APK 只取以 /base.apk 结尾的行（契约 APP_LABEL_NOT_FOUND 触发条件）
+    const pathRun = await runAdb(ctx, ['-s', serial, 'shell', 'pm', 'path', pkg], {
+      timeoutMs: Math.max(1, remainingMs()),
+      timeoutCode: 'APP_LABEL_TIMEOUT',
+      what: '查询应用 APK 路径',
+    });
+    const baseApk = pathRun.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('package:'))
+      .map((line) => line.slice('package:'.length).trim())
+      .find((line) => line.endsWith('/base.apk'));
+    if (!baseApk) {
+      // 找不到 base.apk 时区分两种情形：命令非零退出是设备侧失败（设备通用错误，与 core.apps.list
+      // 对 pm 命令失败归 SYS_INTERNAL_ERROR 一致）；干净的空输出才是「应用不存在或没有可拉取的 APK」
+      if (pathRun.exitCode !== 0) {
+        return fail('SYS_INTERNAL_ERROR', `查询 ${pkg} 的 APK 路径失败（退出码 ${pathRun.exitCode}）：${pathRun.stderr.trim().slice(0, 500)}`, {
+          exitCode: pathRun.exitCode,
+          raw: `${pathRun.stdout}\n${pathRun.stderr}`.trim().slice(0, 2000),
+        });
+      }
+      return fail('APP_LABEL_NOT_FOUND', `应用 ${pkg} 不存在或没有可拉取的 APK（split APK 只取 base.apk）`, {
+        exitCode: pathRun.exitCode,
+        raw: `${pathRun.stdout}\n${pathRun.stderr}`.trim().slice(0, 2000),
+      });
+    }
+
+    // 2) 区间读（契约要点①，ADR-019）：exec-out 的 tail | head 只取 EOCD / 中央目录尾块与 manifest / arsc 两个条目，
+    //    不拉整包——145 MB 的应用只需 ~3 MB 字节（真机实测 7.5 s），无线连接下也落在 30 s 预算内。
+    //    结构不合 / 解析不出显示名都归 PARSE_FAILED，不猜值（要点③）；无临时文件（要点①不再落盘）。
+    const rangeRead = async (cmd: string, what: string, sizeBytes: number): Promise<Uint8Array> => {
+      if (remainingMs() <= 0) {
+        return fail('APP_LABEL_TIMEOUT', `显示名解析超过 ${ctx.timeouts.appLabel} ms 未完成（${what} 前预算耗尽）`);
+      }
+      if (sizeBytes > LIMITS.appLabelRangeBytes) {
+        return fail('APP_LABEL_PARSE_FAILED', `${what} 超过区间读上限（${sizeBytes} > ${LIMITS.appLabelRangeBytes} 字节）`, {
+          sizeBytes,
+          limitBytes: LIMITS.appLabelRangeBytes,
+        });
+      }
+      const run = await runAdb(ctx, ['-s', serial, 'exec-out', cmd], {
+        timeoutMs: Math.max(1, remainingMs()),
+        timeoutCode: 'APP_LABEL_TIMEOUT',
+        what,
+        binary: true,
+        maxOutputBytes: LIMITS.appLabelRangeBytes,
+      });
+      if (run.exitCode !== 0) {
+        return fail('APP_LABEL_FAILED', `读取 ${what} 失败（退出码 ${run.exitCode}）：${run.stderr.trim().slice(0, 500)}`, {
+          exitCode: run.exitCode,
+          raw: `${run.stdout}\n${run.stderr}`.trim().slice(0, 2000),
+        });
+      }
+      return run.stdoutBytes ?? new TextEncoder().encode(run.stdout);
+    };
+    // 纯解析步骤的统一出口：ApkParseError 等解析异常 → PARSE_FAILED（不猜值），CoreError 原样上抛
+    const parsePart = <T>(fn: () => T): T => {
+      try {
+        return fn();
+      } catch (err) {
+        if (err instanceof CoreError) throw err;
+        return fail('APP_LABEL_PARSE_FAILED', `APK 解析不出显示名：${err instanceof Error ? err.message : String(err)}`, {
+          cause: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+    const parseTail = (bytes: Uint8Array): ZipTailInfo => parsePart(() => readZipCentralDirectoryFromTail(bytes));
+
+    // ① 尾块（自适应：首块装不下中央目录时按 cdSize 重读一次，上限 appLabelRangeBytes）
+    let cd = parseTail(await rangeRead(`tail -c ${LIMITS.appLabelRangeTailBytes} '${baseApk}'`, 'APK 尾块（中央目录）', LIMITS.appLabelRangeTailBytes));
+    if (cd.entries.length === 0) {
+      const tailSize = Math.min(cd.cdSize + 65536, LIMITS.appLabelRangeBytes);
+      cd = parseTail(await rangeRead(`tail -c ${tailSize} '${baseApk}'`, 'APK 尾块（中央目录，自适应重读）', tailSize));
+    }
+    const manifestEntry = cd.entries.find((e) => e.name === APK_MANIFEST_ENTRY);
+    const arscEntry = cd.entries.find((e) => e.name === APK_RESOURCES_ENTRY);
+    if (!manifestEntry || !arscEntry) {
+      return fail('APP_LABEL_PARSE_FAILED', `APK ${baseApk} 缺少 ${!manifestEntry ? APK_MANIFEST_ENTRY : APK_RESOURCES_ENTRY}`);
+    }
+
+    // ② AndroidManifest.xml：本地头（拿数据区起点）→ 数据 → 解析 label
+    const manifestHeader = await rangeRead(
+      `tail -c +${manifestEntry.localOffset + 1} '${baseApk}' | head -c 30`,
+      'AndroidManifest.xml 本地头',
+      30,
+    );
+    const manifestDataStart = parsePart(() => zipEntryDataStart(manifestHeader));
+    const manifestBytes = await rangeRead(
+      `tail -c +${manifestEntry.localOffset + manifestDataStart + 1} '${baseApk}' | head -c ${manifestEntry.csize}`,
+      'AndroidManifest.xml',
+      manifestEntry.csize,
+    );
+    // ③ label：字面量直接返回；资源引用再读 resources.arsc（默认配置优先，无默认取任意）
+    const label = parsePart(() => parseManifestLabel(zipEntryContent(manifestEntry, manifestBytes)));
+    if (label === null) return fail('APP_LABEL_PARSE_FAILED', `APK ${baseApk} 内没有可解析的应用显示名`);
+    if (label.kind === 'literal') return { package: pkg, name: label.value };
+    const arscHeader = await rangeRead(`tail -c +${arscEntry.localOffset + 1} '${baseApk}' | head -c 30`, 'resources.arsc 本地头', 30);
+    const arscDataStart = parsePart(() => zipEntryDataStart(arscHeader));
+    const arscBytes = await rangeRead(
+      `tail -c +${arscEntry.localOffset + arscDataStart + 1} '${baseApk}' | head -c ${arscEntry.csize}`,
+      'resources.arsc',
+      arscEntry.csize,
+    );
+    const name = parsePart(() => resolveResourceString(zipEntryContent(arscEntry, arscBytes), label.resId));
+    if (!name) return fail('APP_LABEL_PARSE_FAILED', `APK ${baseApk} 内没有可解析的应用显示名`);
+    return { package: pkg, name };
   }
 
   /** 本地 APK 校验：绝对路径、存在、可读、.apk */
@@ -335,5 +483,5 @@ export function createApps(ctx: CoreContext) {
     return { ok: true, action: 'stop', package: pkg, durationMs: ctx.now() - startedAt };
   }
 
-  return { list, install, uninstall, start, stop };
+  return { list, label, install, uninstall, start, stop };
 }
