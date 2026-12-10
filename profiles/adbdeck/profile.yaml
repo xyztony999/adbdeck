@@ -4,7 +4,8 @@ profile:
   type: business
   title: adbdeck — ADB 可视化客户端 + 配套 MCP 服务
   # 双栈：后端 node-mcp（共享核心 + MCP 服务）+ 前端 electron-vue3（桌面客户端）
-  depends: [node-mcp, electron-vue3]
+  # 三栈：node-mcp（核心 + MCP）+ electron-vue3（桌面客户端）+ winui3（WinUI3 试点客户端）
+  depends: [node-mcp, electron-vue3, winui3]
 knowledge:
   inject: CLAUDE.md
   sections:

@@ -1,0 +1,43 @@
+<!-- 主题资源（WV-02）：色值全部走 ThemeDictionaries，不写死；暗色优先，Light 给出对应对。 -->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <!-- 状态点：绿 = device / 灰 = 其他（PageSpec §4.1） -->
+            <SolidColorBrush x:Key="DeviceDotOnlineBrush" Color="#22C55E" />
+            <SolidColorBrush x:Key="DeviceDotOtherBrush" Color="#6B7280" />
+            <!-- 通道断开横幅 -->
+            <SolidColorBrush x:Key="BannerBackgroundBrush" Color="#2F2A1B" />
+            <SolidColorBrush x:Key="BannerBorderBrush" Color="#5C4D1E" />
+            <SolidColorBrush x:Key="BannerTextBrush" Color="#FDE68A" />
+            <!-- 传输 Tag -->
+            <SolidColorBrush x:Key="TagBackgroundBrush" Color="#2A2F3A" />
+            <SolidColorBrush x:Key="TagTextBrush" Color="#93C5FD" />
+            <!-- 次要文字（serial / 键名） -->
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#9CA3AF" />
+            <!-- 失败文案 -->
+            <SolidColorBrush x:Key="FailureTextBrush" Color="#F87171" />
+            <!-- 行悬停 / 选中底色 -->
+            <SolidColorBrush x:Key="RowHoverBrush" Color="#26FFFFFF" />
+            <SolidColorBrush x:Key="RowSelectedBrush" Color="#1E3A5F" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="DeviceDotOnlineBrush" Color="#16A34A" />
+            <SolidColorBrush x:Key="DeviceDotOtherBrush" Color="#9CA3AF" />
+            <SolidColorBrush x:Key="BannerBackgroundBrush" Color="#FEF3C7" />
+            <SolidColorBrush x:Key="BannerBorderBrush" Color="#F59E0B" />
+            <SolidColorBrush x:Key="BannerTextBrush" Color="#92400E" />
+            <SolidColorBrush x:Key="TagBackgroundBrush" Color="#DBEAFE" />
+            <SolidColorBrush x:Key="TagTextBrush" Color="#1D4ED8" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#6B7280" />
+            <SolidColorBrush x:Key="FailureTextBrush" Color="#DC2626" />
+            <SolidColorBrush x:Key="RowHoverBrush" Color="#14000000" />
+            <SolidColorBrush x:Key="RowSelectedBrush" Color="#DBEAFE" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- 等宽字体：serial / 属性值（PageSpec §4.1 / §4.3） -->
+    <FontFamily x:Key="MonoFont">Consolas, Cascadia Mono</FontFamily>
+</ResourceDictionary>

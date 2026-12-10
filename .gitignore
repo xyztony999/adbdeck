@@ -19,3 +19,9 @@ mcp-smoke-shot.png
 *.log
 .DS_Store
 Thumbs.db
+
+# WinUI3 客户端（apps/winui）：构建与发布产物不入库（WC-05）
+apps/winui/**/bin/
+apps/winui/**/obj/
+apps/winui/**/publish/
+apps/winui/.vs/

@@ -2,7 +2,8 @@
   "env": {
     "BACKEND_ROOT": "packages",
     "FRONTEND_ROOT": "apps/desktop",
+    "WINUI_ROOT": "apps/winui",
     "ACTIVE_PROFILE": "adbdeck",
-    "ACTIVE_STACKS": "node-mcp,electron-vue3"
+    "ACTIVE_STACKS": "node-mcp,electron-vue3,winui3"
   }
 }

@@ -33,7 +33,7 @@ npm run dist:win     # Windows 安装包（NSIS x64）
 
 ## Profile 绑定
 
-当前激活：**adbdeck**（business，depends: node-mcp, electron-vue3）
+当前激活：**adbdeck**（business，depends: node-mcp, electron-vue3, winui3）
 
 @profiles/adbdeck/CLAUDE.md
 
