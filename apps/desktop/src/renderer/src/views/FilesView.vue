@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 文件（PageSpec 4.5）：路径栏 + 快捷目录 + 文件列表（目录优先、虚拟滚动）+ 传输队列；推送 / 拉取经原生对话框与确认框
+// 文件（PageSpec 4.5）：路径栏 + 快捷目录 + 文件列表（目录优先、虚拟滚动）+ 传输队列；推送 / 拉取经原生对话框与确认框。
+// 工作台页面：文件列表是一张撑满的无内距卡片，传输队列是右上角一张自然高度的卡。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { FileOutlined, FolderOutlined } from '@ant-design/icons-vue';
@@ -135,23 +136,23 @@ async function doPull(): Promise<void> {
 </script>
 
 <template>
-  <div class="page files" data-testid="files-view">
+  <div class="workbench" data-testid="files-view">
     <DeviceGate :device="device" />
-    <header class="page-header">
+    <header class="page-header files__header">
       <h2 class="page-title">{{ t.files.title }}</h2>
-      <div class="toolbar">
+      <div class="toolbar files__nav">
         <a-button :disabled="!ready || atRoot" @click="go(parentDir())">{{ t.files.up }}</a-button>
-        <a-input v-model:value="pathInput" class="mono path" :disabled="!ready" @press-enter="onInputGo" />
+        <a-input v-model:value="pathInput" class="mono files__path" :disabled="!ready" data-testid="files-path" @press-enter="onInputGo" />
         <a-button :disabled="!ready" @click="onInputGo">{{ t.files.go }}</a-button>
-        <a-radio-group :value="currentPath" :disabled="!ready" size="small" @change="(e: unknown) => go((e as { target: { value: string } }).target.value)">
+        <a-radio-group :value="currentPath" :disabled="!ready" size="small" data-testid="files-quick" @change="(e: unknown) => go((e as { target: { value: string } }).target.value)">
           <a-radio-button v-for="d in QUICK_DIRS" :key="d" :value="d" class="mono">{{ d }}</a-radio-button>
         </a-radio-group>
       </div>
     </header>
 
     <div class="files__body">
-      <section class="files__main">
-        <div class="toolbar files__tools">
+      <section class="card card--flush files__main">
+        <div class="files__tools toolbar toolbar--start">
           <a-button type="primary" :disabled="!ready" data-testid="files-push" @click="choosePush('file')">{{ t.files.pushFile }}</a-button>
           <a-button :disabled="!ready" @click="choosePush('dir')">{{ t.files.pushDir }}</a-button>
           <a-button :disabled="!ready || selected.size === 0" data-testid="files-pull" @click="doPull">{{ t.files.pull }}<span v-if="selected.size"> ({{ selected.size }})</span></a-button>
@@ -159,34 +160,36 @@ async function doPull(): Promise<void> {
         </div>
         <EmptyState v-if="listError" :title="listError" />
         <EmptyState v-else-if="!loading && sorted.length === 0" :title="t.files.empty" />
-        <div v-else class="files__list">
+        <template v-else>
           <div class="files__head">
             <span class="w-check" />
-            <span>{{ t.files.name }}</span><span>{{ t.files.size }}</span><span>{{ t.files.mtime }}</span>
+            <span>{{ t.files.name }}</span>
+            <span>{{ t.files.size }}</span>
+            <span>{{ t.files.mtime }}</span>
           </div>
-          <VirtualList :items="sorted" :item-height="32" height="calc(100% - 32px)" :key-of="(e: FileEntry) => e.path" data-testid="files-list">
-            <template #default="{ item }">
-              <div class="files__row" :data-path="item.path">
-                <span class="w-check"><a-checkbox :checked="selected.has(item.path)" @change="(e: { target: { checked: boolean } }) => toggle(item.path, e.target.checked)" /></span>
-                <a class="ellipsis name" @click="item.isDir ? go(item.path) : toggle(item.path, !selected.has(item.path))">
-                  <FolderOutlined v-if="item.isDir" class="secondary" />
-                  <FileOutlined v-else class="secondary" />
-                  {{ item.name }}
-                </a>
-                <span class="mono">{{ item.isDir ? t.common.none : formatBytes(item.size) }}</span>
-                <span class="mono secondary">{{ item.mtime ? formatTime(item.mtime) : t.common.none }}</span>
-              </div>
-            </template>
-          </VirtualList>
-        </div>
+          <div class="files__scroll">
+            <VirtualList :items="sorted" :item-height="32" height="100%" :key-of="(e: FileEntry) => e.path" data-testid="files-list">
+              <template #default="{ item }">
+                <div class="files__row" :class="{ 'files__row--selected': selected.has(item.path) }" :data-path="item.path">
+                  <span class="w-check"><a-checkbox :checked="selected.has(item.path)" @change="(e: { target: { checked: boolean } }) => toggle(item.path, e.target.checked)" /></span>
+                  <a class="ellipsis name" @click="item.isDir ? go(item.path) : toggle(item.path, !selected.has(item.path))">
+                    <FolderOutlined v-if="item.isDir" class="secondary" />
+                    <FileOutlined v-else class="secondary" />
+                    {{ item.name }}
+                  </a>
+                  <span class="mono">{{ item.isDir ? t.common.none : formatBytes(item.size) }}</span>
+                  <span class="mono secondary">{{ item.mtime ? formatTime(item.mtime) : t.common.none }}</span>
+                </div>
+              </template>
+            </VirtualList>
+          </div>
+        </template>
       </section>
-      <aside class="files__queue">
-        <TransferQueue />
-      </aside>
+      <TransferQueue class="files__queue" />
     </div>
 
     <a-modal :open="pushOpen" :title="t.files.pushTitle" :confirm-loading="pushing" :ok-text="t.files.push" :cancel-text="t.common.cancel" @ok="doPush" @cancel="pushOpen = false">
-      <p>{{ t.files.pushConfirm(pushLocal.length, pushTarget) }}</p>
+      <p class="prose modal-note">{{ t.files.pushConfirm(pushLocal.length, pushTarget) }}</p>
       <ul class="push-list">
         <li v-for="p in pushLocal" :key="p" class="mono ellipsis">{{ p }}</li>
       </ul>
@@ -200,64 +203,96 @@ async function doPull(): Promise<void> {
 </template>
 
 <style scoped>
-.files {
-  display: flex;
-  flex-direction: column;
+/* 路径栏占满标题右侧；窄窗口下整体折行而不是把输入框挤碎 */
+.files__nav {
+  flex: 1;
+  justify-content: flex-start;
 }
-.path {
-  width: 320px;
+.files__path {
+  flex: 1;
+  min-width: 220px;
+  max-width: 560px;
 }
 .files__body {
-  flex: 1;
-  min-height: 0;
   display: flex;
-  gap: 16px;
+  flex: 1;
+  gap: 14px;
+  min-height: 0;
 }
 .files__main {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  min-height: 0;
 }
 .files__tools {
-  margin-bottom: 8px;
-}
-.files__list {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+  flex: none;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--adb-border);
 }
 .files__head,
 .files__row {
   display: grid;
-  grid-template-columns: 28px 1fr 100px 130px;
+  grid-template-columns: 28px minmax(0, 1fr) 90px 130px;
   gap: 8px;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 12px 0 16px;
 }
 .files__head {
-  height: 32px;
+  flex: none;
+  height: 34px;
   color: var(--adb-text-secondary);
-  border-bottom: 1px solid var(--adb-border);
+  font-size: var(--adb-fs-xs);
+  font-weight: 600;
+}
+.files__scroll {
+  flex: 1;
+  min-height: 0;
 }
 .files__row {
   height: 32px;
-  border-bottom: 1px solid var(--adb-border);
+  border-top: 1px solid var(--adb-border);
 }
 .files__row:hover {
-  background: var(--adb-bg-hover);
+  background: var(--adb-bg-elevated);
+}
+.files__row--selected {
+  background: var(--adb-primary-soft-bg);
 }
 .name {
   color: var(--adb-text);
 }
+.name:hover {
+  color: var(--adb-primary);
+}
+.name .anticon {
+  margin-right: 4px;
+}
 .files__queue {
-  width: 420px;
-  flex: 0 0 420px;
-  overflow: auto;
+  flex: 0 0 380px;
+  align-self: flex-start;
+}
+/* 窄窗口（≤ 1100px）：列表与队列并排放不下（名称列会被挤没）→ 队列折到列表下方，限高滚动 */
+@media (max-width: 1100px) {
+  .files__body {
+    flex-direction: column;
+  }
+  .files__queue {
+    flex: none;
+    /* 队列卡是尺寸容器（无固有宽度）：纵向排列时要显式拉满，不能沿用并排时的 flex-start */
+    align-self: stretch;
+    width: 100%;
+    max-height: 216px;
+    overflow-y: auto;
+  }
 }
 .push-list {
-  padding-left: 18px;
   margin: 0 0 12px;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+.modal-note {
+  margin-bottom: 10px;
+  font-size: var(--adb-fs-sm);
+  color: var(--adb-text);
 }
 </style>

@@ -10,9 +10,11 @@ describe('core-bridge · 接入真实 @adbdeck/core（P-01 单一核心）', () 
     expect(typeof core.env.detect).toBe('function');
     for (const m of ['list', 'track', 'detail', 'connect', 'disconnect', 'tcpip', 'usb']) expect(typeof (core.devices as Record<string, unknown>)[m], m).toBe('function');
     expect(typeof core.pair.start).toBe('function');
+    // v1.2 新增能力：桌面端端口（src/main/adb-core.ts）与真实核心的签名在这一个集成点上对接
+    expect(typeof core.wireless.discover).toBe('function');
     expect(typeof core.screen.capture).toBe('function');
     for (const m of ['tap', 'swipe', 'text', 'key']) expect(typeof (core.input as Record<string, unknown>)[m], m).toBe('function');
-    for (const m of ['list', 'install', 'uninstall', 'start', 'stop']) expect(typeof (core.apps as Record<string, unknown>)[m], m).toBe('function');
+    for (const m of ['list', 'install', 'uninstall', 'start', 'stop', 'label']) expect(typeof (core.apps as Record<string, unknown>)[m], m).toBe('function');
     for (const m of ['list', 'push', 'pull']) expect(typeof (core.files as Record<string, unknown>)[m], m).toBe('function');
     expect(typeof core.shell.run).toBe('function');
     expect(typeof core.shell.cancel).toBe('function');

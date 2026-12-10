@@ -1,9 +1,10 @@
-// IPC 通道清单与两端签名（契约：{ws.api}/device-console-ipc.md 4.4.2 / 4.4.3；5.1：请求 47、广播 8）。
+// IPC 通道清单与两端签名（契约：{ws.api}/device-console-ipc.md 4.4.2 / 4.4.3；5.1：请求 49、广播 8）。
 // 两端共用本文件：主进程 ipcMain.handle 与渲染层 api/ 只从这里取通道名与载荷类型，保证签名一致（EC-02）。
 import type {
   AdbEnv,
   ActivityBroadcast,
   AppAbout,
+  AppLabel,
   AppListResult,
   AppOpResult,
   AppPackageInfo,
@@ -13,10 +14,11 @@ import type {
   CommandEvent,
   CommandRecord,
   ConnectResult,
-  ConnectionProfile,
   Device,
   DeviceChangeEvent,
   DeviceDetail,
+  DiscoverMode,
+  DiscoverResult,
   DisconnectResult,
   FileListResult,
   FileTransfer,
@@ -28,10 +30,13 @@ import type {
   McpExport,
   McpRegistration,
   McpRegisterResultItem,
+  MdnsServiceType,
   OutputStream,
-  Pairing,
+  PairedDevice,
+  PairedDeviceView,
   PairResult,
   PairingProgress,
+  QrPairMaterial,
   Screenshot,
   TcpipResult,
   UsbSwitchResult,
@@ -52,13 +57,14 @@ export const REQUEST_CHANNELS = [
   'ipc:devices.tcpip',
   'ipc:devices.usb',
   'ipc:pair.start',
-  'ipc:pairings.list',
-  'ipc:pairings.save',
-  'ipc:pairings.delete',
-  'ipc:profiles.list',
-  'ipc:profiles.save',
-  'ipc:profiles.delete',
-  'ipc:profiles.connect',
+  'ipc:pair.prepare',
+  'ipc:wireless.discover',
+  'ipc:wireless.discoverCancel',
+  'ipc:pairedDevices.list',
+  'ipc:pairedDevices.save',
+  'ipc:pairedDevices.delete',
+  'ipc:pairedDevices.refreshPort',
+  'ipc:pairedDevices.connect',
   'ipc:screen.capture',
   'ipc:screen.save',
   'ipc:input.tap',
@@ -70,6 +76,7 @@ export const REQUEST_CHANNELS = [
   'ipc:apps.uninstall',
   'ipc:apps.start',
   'ipc:apps.stop',
+  'ipc:apps.label',
   'ipc:files.list',
   'ipc:files.push',
   'ipc:files.pull',
@@ -143,19 +150,21 @@ export interface IpcRequestMap {
   'ipc:devices.tcpip': { serial: string; port?: number };
   'ipc:devices.usb': { serial: string };
   'ipc:pair.start': { host: string; port: number; code: string };
-  'ipc:pairings.list': undefined;
-  'ipc:pairings.save': { host: string; port: number; alias?: string };
-  'ipc:pairings.delete': { id: string };
-  'ipc:profiles.list': undefined;
-  'ipc:profiles.save': { id?: string; alias: string; host: string; port: number; connectionMode: WirelessConnectionMode };
-  'ipc:profiles.delete': { id: string };
-  'ipc:profiles.connect': { id: string };
+  'ipc:pair.prepare': undefined;
+  'ipc:wireless.discover': { id: string; services?: MdnsServiceType[]; timeoutMs?: number; mode?: DiscoverMode };
+  'ipc:wireless.discoverCancel': { id: string };
+  'ipc:pairedDevices.list': undefined;
+  'ipc:pairedDevices.save': { id?: string; alias?: string; host: string; port: number; connectionMode: WirelessConnectionMode; pairedAt?: string };
+  'ipc:pairedDevices.delete': { id: string };
+  'ipc:pairedDevices.refreshPort': { id: string };
+  'ipc:pairedDevices.connect': { id: string };
   'ipc:screen.capture': { serial: string };
   'ipc:screen.save': { png: Uint8Array; suggestedName?: string };
   'ipc:input.tap': { serial: string; x: number; y: number };
   'ipc:input.swipe': { serial: string; fromX: number; fromY: number; toX: number; toY: number; durationMs?: number };
   'ipc:input.text': { serial: string; text: string };
   'ipc:input.key': { serial: string; key: string };
+  'ipc:apps.label': { serial: string; pkg: string };
   'ipc:apps.list': { serial: string; scope?: AppScope; keyword?: string };
   'ipc:apps.install': { serial: string; apkPaths: string[]; replace?: boolean };
   'ipc:apps.uninstall': { serial: string; pkg: string };
@@ -194,19 +203,21 @@ export interface IpcResponseMap {
   'ipc:devices.tcpip': TcpipResult;
   'ipc:devices.usb': UsbSwitchResult;
   'ipc:pair.start': PairResult;
-  'ipc:pairings.list': Pairing[];
-  'ipc:pairings.save': Pairing;
-  'ipc:pairings.delete': void;
-  'ipc:profiles.list': ConnectionProfile[];
-  'ipc:profiles.save': ConnectionProfile;
-  'ipc:profiles.delete': void;
-  'ipc:profiles.connect': { result: ConnectResult; profile: ConnectionProfile };
+  'ipc:pair.prepare': QrPairMaterial;
+  'ipc:wireless.discover': DiscoverResult;
+  'ipc:wireless.discoverCancel': { cancelled: boolean };
+  'ipc:pairedDevices.list': PairedDeviceView[];
+  'ipc:pairedDevices.save': PairedDevice;
+  'ipc:pairedDevices.delete': void;
+  'ipc:pairedDevices.refreshPort': { updated: boolean; port: number; device: PairedDeviceView; unavailable: boolean };
+  'ipc:pairedDevices.connect': { result: ConnectResult; device: PairedDeviceView };
   'ipc:screen.capture': Screenshot;
   'ipc:screen.save': SaveResult;
   'ipc:input.tap': InputEvent;
   'ipc:input.swipe': InputEvent;
   'ipc:input.text': InputEvent;
   'ipc:input.key': InputEvent;
+  'ipc:apps.label': AppLabel;
   'ipc:apps.list': AppListResult;
   'ipc:apps.install': AppOpResult[];
   'ipc:apps.uninstall': AppOpResult;

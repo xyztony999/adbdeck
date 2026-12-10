@@ -2,6 +2,7 @@
 // 安全基线（EC-01）：contextIsolation / sandbox 开、渲染层无 Node；主进程↔渲染层唯一通道 = preload 的 contextBridge 桥。
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain } from 'electron';
 import { stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fail } from '../shared/result';
 import { createIpcHandlers } from './ipc';
@@ -11,6 +12,7 @@ import { configDir as coreConfigDir, coreVersion, createAdbCore, platformName } 
 import { ActivityBus, connectActivityBroadcast } from './services/activity-bus';
 import { ConfigStore } from './services/config-store';
 import { CoreManager } from './services/core-manager';
+import { DiscoveryRegistry } from './services/discovery-registry';
 import { HubServer } from './services/hub-server';
 import { McpRegistrar } from './services/mcp-registrar';
 import { SessionRegistry } from './services/session-registry';
@@ -30,6 +32,12 @@ function createWindow(): BrowserWindow {
     // 与渲染层 --adb-bg 同色（品牌深端），避免窗口出现时先闪一帧灰底
     backgroundColor: '#0b111c',
     autoHideMenuBar: true,
+    // 真客户端化（ADR-017）：自绘扁平标题栏见渲染层 AppTitleBar.vue；系统窗口控制钮以 titleBarOverlay 叠在右端，底色与标题栏同色
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#131d2e', symbolColor: '#a9b4c4', height: 40 },
+    // 最小窗口：自绘标题栏 + 右侧系统控制钮（约 140px）与侧栏导航在更小的尺寸下放不下
+    minWidth: 960,
+    minHeight: 640,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -101,6 +109,8 @@ app.whenReady().then(() => {
     log,
   });
   const coreManager = new CoreManager({ createCore: createAdbCore, bus, broadcast, sessions, log });
+  // 进行中的无线服务发现（二维码等待扫码等）：核心重建 / 退出前统一取消，让长驻 invoke 以已发现的部分结束
+  const discoveries = new DiscoveryRegistry();
 
   const host: HostPort = {
     showOpenDialog: async (options) => {
@@ -125,6 +135,7 @@ app.whenReady().then(() => {
     registrar,
     hub,
     sessions,
+    discoveries,
     broadcast,
     host,
     appInfo: () => ({
@@ -134,7 +145,12 @@ app.whenReady().then(() => {
       electron: process.versions.electron ?? '',
       platform: platformName(),
     }),
-    rebuildCore: (adbPath) => coreManager.rebuild(adbPath),
+    hostname: () => hostname(),
+    // O-7：旧核心实例上的发现不再有意义，先取消再重建
+    rebuildCore: (adbPath) => {
+      discoveries.cancelAll();
+      return coreManager.rebuild(adbPath);
+    },
     isRegularFile: async (path) => {
       try {
         return (await stat(path)).isFile();
@@ -192,6 +208,7 @@ app.whenReady().then(() => {
 
   app.on('before-quit', () => {
     disconnectActivity();
+    discoveries.cancelAll();
     void hub.stop().catch(() => undefined);
     coreManager.dispose();
   });

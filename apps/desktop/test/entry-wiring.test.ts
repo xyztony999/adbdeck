@@ -42,4 +42,25 @@ describe('main/index.ts 装配守卫', () => {
     expect(source).toMatch(/if \(app\.isPackaged\)\s*\{\s*Menu\.setApplicationMenu\(null\);/);
     expect(source).toMatch(/autoHideMenuBar:\s*true/);
   });
+
+  it('无线服务发现：二维码名称的主机名经 deps 注入；核心重建与退出前取消全部进行中的发现（I-15 / O-7）', () => {
+    indexOf('new DiscoveryRegistry()');
+    expect(source).toMatch(/hostname:\s*\(\)\s*=>\s*hostname\(\)/);
+    // rebuildCore：先取消旧核心上的发现，再重建
+    const rebuild = indexOf('rebuildCore:');
+    const cancel = source.indexOf('discoveries.cancelAll()', rebuild);
+    expect(cancel).toBeGreaterThan(rebuild);
+    expect(cancel).toBeLessThan(source.indexOf('coreManager.rebuild(adbPath)', rebuild));
+    const quit = indexOf("app.on('before-quit'");
+    expect(source.indexOf('discoveries.cancelAll()', quit)).toBeGreaterThan(quit);
+    expect(source.indexOf('hub.stop()', quit)).toBeGreaterThan(quit);
+  });
+
+  it('配对凭据不落日志（P-11）：二维码材料与配对码所在的 handler 不写任何日志', () => {
+    const read = (rel: string): string => readFileSync(resolve(__dirname, '..', rel), 'utf8');
+    expect(read('src/main/ipc/wireless.ts')).not.toMatch(/\blog\b|console\./);
+    expect(read('src/main/ipc/devices.ts')).not.toMatch(/console\./);
+    // 配对码只作为参数传给核心
+    expect(read('src/main/ipc/devices.ts')).toMatch(/pair\.start\(\{ host, port, code \}\)/);
+  });
 });

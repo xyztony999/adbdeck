@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 活动流水（PageSpec 4.8）：Tab 流水 / 截图墙；仅由 event.activity 驱动；流水 Tab 客户端过滤（来源 / 类型 / 设备 / 时间范围）；
 // 点击 command 行打开详情抽屉（本机取终端 store 的完整输出，MCP 取 payload 预览）；点击截图打开大图查看器。
+// 页内视图切换用下划线 tab（蓝本 .nav-tab）；流水是一张撑满的无内距卡片。
 import { computed, onMounted, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import type { ActivityBroadcast, ActivityType, CommandPayload, CommandStatus, ScreenshotPayload } from '../../../shared/types';
@@ -140,67 +141,78 @@ const deviceOptions = computed(() => [{ value: 'all', label: t.activity.allDevic
 <template>
   <div class="page act" data-testid="activity-view">
     <header class="page-header">
-      <h2 class="page-title">{{ t.activity.title }}</h2>
-      <a-radio-group v-model:value="tab" type="button" data-testid="activity-tabs">
-        <a-radio-button value="stream">{{ t.activity.stream }}</a-radio-button>
-        <a-radio-button value="wall">{{ t.activity.wall }}</a-radio-button>
-      </a-radio-group>
+      <div class="page-heading act__heading">
+        <h2 class="page-title">{{ t.activity.title }}</h2>
+        <nav class="seg-tabs" data-testid="activity-tabs">
+          <button type="button" class="seg-tab" :class="{ 'seg-tab--on': tab === 'stream' }" @click="tab = 'stream'">{{ t.activity.stream }}</button>
+          <button type="button" class="seg-tab" :class="{ 'seg-tab--on': tab === 'wall' }" @click="tab = 'wall'">{{ t.activity.wall }}</button>
+        </nav>
+      </div>
     </header>
 
     <template v-if="tab === 'stream'">
-      <div class="toolbar act__filters">
-        <span class="secondary">{{ t.activity.source }}</span>
+      <div class="toolbar toolbar--start act__filters">
         <a-select v-model:value="source" class="w" data-testid="activity-source">
           <a-select-option value="all">{{ t.activity.allSources }}</a-select-option>
           <a-select-option value="client">{{ sourceLabel('client') }}</a-select-option>
           <a-select-option value="mcp">{{ sourceLabel('mcp') }}</a-select-option>
         </a-select>
-        <span class="secondary">{{ t.activity.type }}</span>
         <a-select v-model:value="type" class="w">
           <a-select-option value="all">{{ t.activity.allTypes }}</a-select-option>
           <a-select-option v-for="a in activityType" :key="a.code" :value="a.code">{{ a.label }}</a-select-option>
         </a-select>
-        <span class="secondary">{{ t.activity.device }}</span>
         <a-select v-model:value="deviceFilter" class="w" :options="deviceOptions" />
         <a-range-picker v-model:value="range" show-time value-format="YYYY-MM-DD HH:mm:ss" :placeholder="[t.activity.timeRange, t.activity.timeRange]" />
-        <a-button :disabled="activity.events.length === 0" data-testid="activity-clear" @click="clearStream">{{ t.activity.clear }}</a-button>
+        <a-popconfirm :title="t.activity.clearConfirm" :ok-text="t.common.ok" :cancel-text="t.common.cancel" :disabled="activity.events.length === 0" @confirm="clearStream">
+          <a-button :disabled="activity.events.length === 0" data-testid="activity-clear">{{ t.activity.clear }}</a-button>
+        </a-popconfirm>
       </div>
 
       <EmptyState v-if="activity.events.length === 0" :title="t.activity.empty" />
       <EmptyState v-else-if="filtered.length === 0" :title="t.logs.emptyFiltered" />
-      <div v-else class="act__list">
-        <VirtualList :items="filtered" :item-height="36" height="100%" :key-of="(e) => e.id" data-testid="activity-list">
-          <template #default="{ item }">
-            <div class="arow" :data-type="item.type" @click="openRow(item)">
-              <span class="mono secondary arow__time">{{ formatTime(item.at) }}</span>
-              <a-tag :color="typeColor(item.type)" class="tag">{{ typeLabel(item.type) }}</a-tag>
-              <a-tag :color="sourceColor(item.source)" class="tag">{{ sourceLabel(item.source) }}</a-tag>
-              <span class="ellipsis arow__dev">{{ deviceName(item.serial) }}</span>
-              <template v-if="item.type === 'screenshot'">
-                <img v-if="shotUrl(item)" :src="shotUrl(item) ?? ''" alt="" class="arow__thumb" />
-                <span class="ellipsis">{{ shotSummary(item) }}</span>
-              </template>
-              <span v-else class="ellipsis arow__summary" :title="summaryOf(item)">{{ summaryOf(item) }}</span>
-              <DictTag v-if="item.type === 'command'" :dict="commandStatus" :code="commandStatusCode(item)" class="arow__status" />
-            </div>
-          </template>
-        </VirtualList>
-      </div>
+      <section v-else class="card card--flush act__list">
+        <div class="act__head">
+          <span>{{ t.activity.time }}</span>
+          <span>{{ t.activity.type }}</span>
+          <span>{{ t.activity.source }}</span>
+          <span>{{ t.activity.device }}</span>
+          <span>{{ t.activity.summary }}</span>
+          <span />
+        </div>
+        <div class="act__scroll">
+          <VirtualList :items="filtered" :item-height="36" height="100%" :key-of="(e) => e.id" data-testid="activity-list">
+            <template #default="{ item }">
+              <button type="button" class="arow" :data-type="item.type" @click="openRow(item)">
+                <span class="mono secondary arow__time">{{ formatTime(item.at) }}</span>
+                <span><a-tag :color="typeColor(item.type)">{{ typeLabel(item.type) }}</a-tag></span>
+                <span><a-tag :color="sourceColor(item.source)">{{ sourceLabel(item.source) }}</a-tag></span>
+                <span class="ellipsis arow__dev">{{ deviceName(item.serial) }}</span>
+                <span v-if="item.type === 'screenshot'" class="arow__shot">
+                  <img v-if="shotUrl(item)" :src="shotUrl(item) ?? ''" alt="" class="arow__thumb" />
+                  <span class="ellipsis">{{ shotSummary(item) }}</span>
+                </span>
+                <span v-else class="ellipsis arow__summary" :title="summaryOf(item)">{{ summaryOf(item) }}</span>
+                <span class="arow__status"><DictTag v-if="item.type === 'command'" :dict="commandStatus" :code="commandStatusCode(item)" /></span>
+              </button>
+            </template>
+          </VirtualList>
+        </div>
+      </section>
     </template>
 
     <ScreenshotWall v-else :shots="activity.shots" @open="viewer = $event" />
 
     <a-drawer :open="drawer !== null" :title="t.activity.commandDetail" width="640" @close="drawer = null">
       <template v-if="drawer">
-        <p class="mono">{{ drawer.payload.command }}</p>
-        <p class="secondary">
+        <p class="mono drawer__cmd">{{ drawer.payload.command }}</p>
+        <p class="secondary drawer__meta">
           {{ deviceName(drawer.serial) }} · {{ sourceLabel(drawer.source) }} · {{ formatTime(drawer.at) }} · {{ t.terminal.exit(drawer.payload.exitCode) }} · {{ formatDuration(drawer.payload.durationMs) }}
         </p>
-        <p v-if="drawerOutput && !drawerOutput.full" class="secondary">{{ t.activity.previewOnly }}</p>
-        <h4 class="mono-head">{{ t.activity.stdout }}</h4>
-        <pre class="mono out">{{ drawerOutput?.stdout || t.activity.noOutput }}</pre>
-        <h4 class="mono-head">{{ t.activity.stderr }}</h4>
-        <pre class="mono out err">{{ drawerOutput?.stderr || t.activity.noOutput }}</pre>
+        <p v-if="drawerOutput && !drawerOutput.full" class="hint">{{ t.activity.previewOnly }}</p>
+        <h4 class="drawer__label">{{ t.activity.stdout }}</h4>
+        <pre class="mono well out">{{ drawerOutput?.stdout || t.activity.noOutput }}</pre>
+        <h4 class="drawer__label">{{ t.activity.stderr }}</h4>
+        <pre class="mono well out out--err">{{ drawerOutput?.stderr || t.activity.noOutput }}</pre>
       </template>
     </a-drawer>
 
@@ -210,11 +222,14 @@ const deviceOptions = computed(() => [{ value: 'all', label: t.activity.allDevic
 
 <style scoped>
 .act {
-  display: flex;
-  flex-direction: column;
+  min-height: 0;
 }
 .act__filters {
-  margin-bottom: 10px;
+  flex: none;
+}
+/* 页内 tab 紧跟标题（与标题基线对齐），不甩到行尾 */
+.act__heading {
+  gap: 16px;
 }
 .w {
   width: 140px;
@@ -223,40 +238,82 @@ const deviceOptions = computed(() => [{ value: 'all', label: t.activity.allDevic
   flex: 1;
   min-height: 0;
 }
+.act__head,
 .arow {
   display: grid;
-  grid-template-columns: 100px 70px 90px 120px 44px 1fr 80px;
-  gap: 8px;
+  grid-template-columns: 96px 64px 84px 120px minmax(0, 1fr) 76px;
+  gap: 10px;
   align-items: center;
+  padding: 0 16px;
+}
+.act__head {
+  flex: none;
   height: 36px;
-  padding: 0 8px;
   border-bottom: 1px solid var(--adb-border);
+  color: var(--adb-text-secondary);
+  font-size: var(--adb-fs-xs);
+  font-weight: 600;
+}
+.act__scroll {
+  flex: 1;
+  min-height: 0;
+}
+.arow {
+  width: 100%;
+  height: 36px;
+  border: none;
+  border-top: 1px solid var(--adb-border);
+  background: transparent;
+  color: var(--adb-text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 .arow:hover {
-  background: var(--adb-bg-hover);
+  background: var(--adb-bg-elevated);
+}
+.arow .ant-tag {
+  justify-self: start;
+}
+.arow__shot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .arow__thumb {
+  flex: none;
   height: 28px;
   object-fit: contain;
+  border-radius: 3px;
 }
-.tag {
-  margin: 0;
-  line-height: 20px;
+.drawer__cmd {
+  margin: 0 0 4px;
+  font-size: var(--adb-fs-md);
+  color: var(--adb-text);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.drawer__meta {
+  margin: 0 0 12px;
+  font-size: var(--adb-fs-xs);
+}
+.drawer__label {
+  margin: 14px 0 6px;
+  font-size: var(--adb-fs-sm);
+  font-weight: 600;
+  color: var(--adb-text);
 }
 .out {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
-  background: var(--adb-bg-deep);
-  padding: 8px;
-  max-height: 260px;
-  overflow: auto;
-  border: 1px solid var(--adb-border);
+  line-height: 1.6;
 }
-.out.err {
+.out--err {
   color: var(--adb-error);
-}
-.mono-head {
-  margin: 12px 0 4px;
 }
 </style>

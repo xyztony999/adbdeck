@@ -3,9 +3,10 @@ import { mountUi } from '@/test-utils';
 import DictTag from '@/components/DictTag.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import DeviceGate from '@/components/DeviceGate.vue';
-import { deviceState, logLevel } from '@/constants/dict';
+import { connectionMode, deviceState, logLevel, pairingMethod, pairingStatus, propertyGroup } from '@/constants/dict';
 import { screenPoint, fittedSize, clampSwipeDuration, formatBytes, formatDuration, formatTime, suggestedShotName, parseHostPort } from '@/utils/format';
-import { errorText, switchedButNotSaved } from '@/locales/zh-CN';
+import { errorText, pairedConnectErrorText, switchedButNotSaved } from '@/locales/zh-CN';
+import { MDNS_SERVICE_TYPES, PAIRING_STATUSES } from '../../../shared/codes';
 import type { Device } from '../../../shared/types';
 
 const device = (state: Device['state']): Device => ({ serial: 'ABC', state, transport: 'usb', connectionMode: 'usb', model: 'Pixel', product: 'akita' });
@@ -101,9 +102,58 @@ describe('错误码 → 文案（PageSpec 6.3）', () => {
     expect(errorText({ code: 'APP_INSTALL_FAILED', message: 'x', details: { reason: 'INSTALL_FAILED_INSUFFICIENT_STORAGE' } })).toBe('设备存储不足');
     expect(errorText({ code: 'SYS_ARG_INVALID', message: 'x', details: { field: 'port', message: '端口须为 1–65535' } })).toBe('端口须为 1–65535');
     expect(errorText({ code: 'CFG_WRITE_FAILED', message: 'x' })).toBe('未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试');
+    // 截图无效：用核心的诊断消息，不拼 details.raw（原始输出可能是 PNG 的二进制）
+    expect(
+      errorText({
+        code: 'SCR_CAPTURE_INVALID',
+        message: '截图输出不完整（59831 字节，没有 PNG 结束块）',
+        details: { raw: '\u0089PNG…' },
+      }),
+    ).toBe('截图数据无效：截图输出不完整（59831 字节，没有 PNG 结束块）。设备正忙或输出被截断时会出现，重试');
     // 切换当前设备场景的专属提示：通用写盘失败文案不再写死「已切换」（Gate 2 W-02）
     expect(switchedButNotSaved).toContain('已切换到该设备');
     expect(switchedButNotSaved).toContain('未能记住');
     expect(errorText({ code: 'WHATEVER_NEW', message: '原始信息' })).toBe('操作失败：原始信息（WHATEVER_NEW）');
+  });
+
+  it('v1.2：配对 / 已配对设备相关码按 PageSpec 文案；两个退役码按未知码回退', () => {
+    expect(errorText({ code: 'DEV_PAIR_CODE_INVALID', message: 'x' })).toBe('配对码不对。核对手机上的六位数字后重试');
+    expect(errorText({ code: 'DEV_CONNECT_UNPAIRED', message: 'x' })).toBe('这台设备还没配对，先完成配对再连接');
+    expect(errorText({ code: 'DEV_TCPIP_REAPPEAR_TIMEOUT', message: 'x' })).toBe('设备没有以无线方式重新出现。确认手机 IP 后用「已知地址」');
+    expect(errorText({ code: 'CFG_PROFILE_VALIDATE_FAILED', message: 'x' })).toBe('主机或端口格式不正确');
+    expect(errorText({ code: 'CFG_PROFILE_VALIDATE_FAILED', message: 'x', details: { field: 'alias' } })).toBe('别名不能超过 32 个字符');
+    expect(errorText({ code: 'CFG_PROFILE_VALIDATE_FAILED', message: 'x', details: { field: 'host', reason: 'address_in_use' } })).toBe('这个地址已被另一台已配对设备使用');
+    expect(errorText({ code: 'CFG_PROFILE_NOT_FOUND', message: 'x' })).toBe('这台设备已从已配对设备中移除，列表已刷新');
+    for (const code of ['CFG_PROFILE_ALIAS_DUPLICATE', 'CFG_PAIRING_NOT_FOUND']) {
+      expect(errorText({ code, message: '原始' }), code).toBe(`操作失败：原始（${code}）`);
+    }
+    // 已配对设备「连接」失败：提醒地址可能变了
+    expect(pairedConnectErrorText({ code: 'DEV_CONNECT_FAILED', message: 'x' })).toBe('连接失败。核对 IP 和端口是否变了：可「刷新端口」或「编辑」');
+    expect(pairedConnectErrorText({ code: 'DEV_CONNECT_TIMEOUT', message: 'x' })).toBe('连接超时（15 秒）。确认手机 Wi-Fi 已开启');
+    expect(pairedConnectErrorText({ code: 'CFG_PROFILE_NOT_FOUND', message: 'x' })).toBe('这台设备已从已配对设备中移除，列表已刷新');
+  });
+});
+
+describe('字典 · v1.2 新增枚举', () => {
+  it('pairing_status 含 waiting / discovering；pairing_method 两种；connection_mode 的无线方式', () => {
+    const label = (dict: ReadonlyArray<{ code: string; label: string }>, code: string): string | undefined => dict.find((d) => d.code === code)?.label;
+    expect(label(pairingStatus, 'waiting')).toBe('等待扫码');
+    expect(label(pairingStatus, 'discovering')).toBe('发现端口中');
+    expect(label(pairingStatus, 'failed')).toBe('失败');
+    expect(pairingMethod.map((m) => m.code)).toEqual(['code', 'qr']);
+    expect(label(connectionMode, 'wireless_pairing')).toBe('无线调试（配对）');
+    expect(label(connectionMode, 'wireless_tcpip')).toBe('无线（TCP 端口）');
+    // 枚举码表与契约 3.4.3 一致
+    expect(PAIRING_STATUSES).toEqual(['idle', 'waiting', 'pairing', 'paired', 'discovering', 'connecting', 'failed']);
+    expect(MDNS_SERVICE_TYPES).toEqual(['pairing', 'connect']);
+  });
+});
+
+describe('字典 · v1.6 property_group（系统属性分组）', () => {
+  it('共 13 项，code 与中文名的顺序照抄枚举池（即界面上的分组显示顺序）；只作折叠标题，不带颜色', () => {
+    expect(propertyGroup.map((g) => g.code)).toEqual(['build', 'hardware', 'product', 'boot', 'storage', 'services', 'network', 'media', 'runtime', 'debug', 'vendor', 'config', 'other']);
+    expect(propertyGroup.map((g) => g.label)).toEqual(['系统版本与构建', '硬件平台', '产品信息', '启动与安全', '存储与加密', '系统服务状态', '网络与通话', '多媒体与外设', '运行时与兼容性', '调试与日志', '厂商定制', '系统配置与状态', '其他']);
+    expect(propertyGroup).toHaveLength(13);
+    for (const g of propertyGroup) expect(Object.keys(g).sort(), g.code).toEqual(['code', 'label']);
   });
 });

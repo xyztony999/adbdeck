@@ -7,9 +7,15 @@
 
 export type DeviceState = 'device' | 'offline' | 'unauthorized' | 'recovery' | 'connecting';
 export type ConnectionMode = 'usb' | 'wireless_pairing' | 'wireless_tcpip';
-/** 连接档案只允许两种无线方式 */
+/** 已配对设备只允许两种无线方式 */
 export type WirelessConnectionMode = Exclude<ConnectionMode, 'usb'>;
-export type PairingStatus = 'idle' | 'pairing' | 'paired' | 'connecting' | 'failed';
+export type PairingStatus = 'idle' | 'waiting' | 'pairing' | 'paired' | 'discovering' | 'connecting' | 'failed';
+/** 配对方式（v1.2）：code 配对码；qr 二维码（仅桌面端） */
+export type PairingMethod = 'code' | 'qr';
+/** 无线调试服务类型（v1.2）：pairing 配对服务；connect 连接服务 */
+export type MdnsServiceType = 'pairing' | 'connect';
+/** 无线服务发现的返回方式：window 窗口结束返回全部；first 首个服务到达即返回 */
+export type DiscoverMode = 'window' | 'first';
 export type CommandStatus = 'running' | 'succeeded' | 'failed' | 'timeout' | 'cancelled';
 export type ActivitySource = 'client' | 'mcp';
 export type ActivityType = 'screenshot' | 'command' | 'input' | 'app' | 'file' | 'connection';
@@ -25,6 +31,8 @@ export type ConnectionAction = 'pair' | 'connect' | 'disconnect' | 'tcpip' | 'us
 export type AdbSource = 'manual' | 'env' | 'path';
 export type TransferStatus = 'running' | 'succeeded' | 'failed';
 export type LogcatEndReason = 'stopped' | 'replaced' | 'device_lost' | 'host_exit' | 'error';
+/** 系统属性分组（v1.6，枚举池 property_group）：13 个 code，顺序即界面上的分组显示顺序 */
+export type PropertyGroup = 'build' | 'hardware' | 'product' | 'boot' | 'storage' | 'services' | 'network' | 'media' | 'runtime' | 'debug' | 'vendor' | 'config' | 'other';
 export type LogLevel = 'V' | 'D' | 'I' | 'W' | 'E' | 'F';
 export type Locale = 'zh-CN' | 'en-US';
 export type Platform = 'win32' | 'darwin' | 'linux';
@@ -71,9 +79,14 @@ export interface Device {
   product: string;
 }
 
+/** 设备属性（值对象）：原始键值原样保留；label / group 是共享核心按键名标注的派生信息（MCP 契约 3.4.4），桌面端透传、不另行标注（IPC-15） */
 export interface DeviceProperty {
   key: string;
   value: string;
+  /** 常见属性的中文名；键在核心的常见属性清单内才有，否则省略 */
+  label?: string;
+  /** 所属分组（枚举池 property_group 的 code）；每条属性恰有一个 */
+  group: PropertyGroup;
 }
 
 export interface DeviceDetail {
@@ -127,6 +140,30 @@ export interface PairResult {
   port: number;
 }
 
+// ---------- 核心：无线服务发现（D3 4.4.2 core.wireless.discover，v1.2） ----------
+
+/** mDNS 服务条目（值对象，不持久化）：name 为服务实例名，port 是该服务的端口（配对端口或连接端口） */
+export interface MdnsService {
+  name: string;
+  serviceType: MdnsServiceType;
+  host: string;
+  port: number;
+}
+
+export interface DiscoverResult {
+  services: MdnsService[];
+  /** true = 环境不可用（套接字 / 组播失败、无网络）；不表现为错误（D-12 / INV-14） */
+  unavailable: boolean;
+  scannedMs: number;
+}
+
+/** 二维码配对的准备材料（ipc:pair.prepare 响应，I-16）：只在内存与向导内存在，不落盘、不记日志（P-11） */
+export interface QrPairMaterial {
+  name: string;
+  password: string;
+  uri: string;
+}
+
 // ---------- 核心：隶属设备的对象（D3 4.1.1） ----------
 
 export interface AppPackageInfo {
@@ -149,6 +186,12 @@ export interface AppOpResult {
   package: string;
   message?: string;
   durationMs: number;
+}
+
+/** 应用显示名（core.apps.label 返回的内联结构，v1.8 / IPC 契约 v1.5）：name 为 APK 内声明的显示名 */
+export interface AppLabel {
+  package: string;
+  name: string;
 }
 
 export interface FileEntry {
@@ -339,21 +382,25 @@ export interface ClientConfig {
   rememberLastDevice: boolean;
 }
 
-export interface ConnectionProfile {
+/**
+ * 已配对设备（v1.2 合并原连接档案 / 配对记录）：只存连接地址；port 固定表示连接端口。
+ * 配对端口、配对码、二维码密码永不写入（INV-13 / P-11）；别名不要求唯一。
+ */
+export interface PairedDevice {
   id: string;
-  alias: string;
+  alias: string | null;
   host: string;
   port: number;
   connectionMode: WirelessConnectionMode;
+  /** 配对成功时间；wireless_tcpip 记录为 null */
+  pairedAt: string | null;
+  /** 连接已配对设备成功时更新 */
   lastConnectedAt: string | null;
 }
 
-export interface Pairing {
-  id: string;
-  host: string;
-  port: number;
-  alias: string | null;
-  pairedAt: string;
+/** 响应视图：online 按 adb 当前列表实时计算、不存储（ADR-003 / IPC-13） */
+export interface PairedDeviceView extends PairedDevice {
+  online: boolean;
 }
 
 export interface McpRegistration {
@@ -403,10 +450,12 @@ export interface AppAbout {
 
 // ---------- 广播载荷（IPC 契约 4.4.3） ----------
 
+/** 配对 / 连接进度（v1.2：新增 waiting / discovering 态与 method；waiting / discovering 时 host / port 可缺省） */
 export interface PairingProgress {
   state: PairingStatus;
-  host: string;
-  port: number;
+  method?: PairingMethod;
+  host?: string;
+  port?: number;
   error?: { code: string; message: string };
 }
 

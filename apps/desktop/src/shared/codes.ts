@@ -19,16 +19,21 @@ import type {
   Locale,
   LogcatEndReason,
   LogLevel,
+  MdnsServiceType,
+  PairingMethod,
   PairingStatus,
   RegistrationStatus,
   TransferDirection,
   TransferStatus,
+  WirelessConnectionMode,
 } from './types';
 
 export const DEVICE_STATES = ['device', 'offline', 'unauthorized', 'recovery', 'connecting'] as const satisfies readonly DeviceState[];
 export const CONNECTION_MODES = ['usb', 'wireless_pairing', 'wireless_tcpip'] as const satisfies readonly ConnectionMode[];
-export const WIRELESS_CONNECTION_MODES = ['wireless_pairing', 'wireless_tcpip'] as const;
-export const PAIRING_STATUSES = ['idle', 'pairing', 'paired', 'connecting', 'failed'] as const satisfies readonly PairingStatus[];
+export const WIRELESS_CONNECTION_MODES = ['wireless_pairing', 'wireless_tcpip'] as const satisfies readonly WirelessConnectionMode[];
+export const PAIRING_STATUSES = ['idle', 'waiting', 'pairing', 'paired', 'discovering', 'connecting', 'failed'] as const satisfies readonly PairingStatus[];
+export const PAIRING_METHODS = ['code', 'qr'] as const satisfies readonly PairingMethod[];
+export const MDNS_SERVICE_TYPES = ['pairing', 'connect'] as const satisfies readonly MdnsServiceType[];
 export const COMMAND_STATUSES = ['running', 'succeeded', 'failed', 'timeout', 'cancelled'] as const satisfies readonly CommandStatus[];
 export const ACTIVITY_SOURCES = ['client', 'mcp'] as const satisfies readonly ActivitySource[];
 export const ACTIVITY_TYPES = ['screenshot', 'command', 'input', 'app', 'file', 'connection'] as const satisfies readonly ActivityType[];
@@ -79,3 +84,4 @@ export const isLogLevel = (v: unknown): v is LogLevel => isOneOf(LOG_LEVELS, v);
 export const isLogcatEndReason = (v: unknown): v is LogcatEndReason => isOneOf(LOGCAT_END_REASONS, v);
 export const isActivityType = (v: unknown): v is ActivityType => isOneOf(ACTIVITY_TYPES, v);
 export const isAiTool = (v: unknown): v is AiTool => isOneOf(AI_TOOLS, v);
+export const isMdnsServiceType = (v: unknown): v is MdnsServiceType => isOneOf(MDNS_SERVICE_TYPES, v);

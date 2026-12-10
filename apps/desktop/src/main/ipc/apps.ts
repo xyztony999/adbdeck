@@ -1,4 +1,5 @@
 // 应用：ipc:apps.*（IPC 契约 4.4.2「应用」）。安装多选顺序执行，第一个失败即 reject（已完成的已广播活动事件，IPC-7）。
+// 显示名 ipc:apps.label 只透传 core.apps.label（IPC-16：拉取 / 解析 / 缓存都不在主进程，解析失败回退包名由渲染层处理）。
 import { ok } from '../../shared/result';
 import { APP_SCOPES, isOneOf } from '../../shared/codes';
 import { argInvalid } from '../errors';
@@ -8,6 +9,12 @@ import { guard } from './util';
 import { asRecord, needBool, needString, needStringArray, optString } from './validate';
 
 export function createAppsHandlers(deps: IpcDeps): HandlerEntry[] {
+  const label: HandlerFn<'ipc:apps.label'> = (payload) =>
+    guard(async () => {
+      const p = asRecord(payload);
+      return ok(await deps.core.current.apps.label({ serial: needString(p, 'serial'), pkg: needString(p, 'pkg') }));
+    });
+
   const list: HandlerFn<'ipc:apps.list'> = (payload) =>
     guard(async () => {
       const p = asRecord(payload);
@@ -54,6 +61,7 @@ export function createAppsHandlers(deps: IpcDeps): HandlerEntry[] {
     });
 
   return [
+    entry('ipc:apps.label', label),
     entry('ipc:apps.list', list),
     entry('ipc:apps.install', install),
     entry('ipc:apps.uninstall', uninstall),

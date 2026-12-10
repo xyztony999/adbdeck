@@ -5,6 +5,7 @@ import type { AdbEnv, AppAbout } from '../../shared/types';
 import type { AdbCore } from '../adb-core';
 import type { ActivityBus } from '../services/activity-bus';
 import type { ConfigStore } from '../services/config-store';
+import type { DiscoveryRegistry } from '../services/discovery-registry';
 import type { HubServer } from '../services/hub-server';
 import type { McpRegistrar } from '../services/mcp-registrar';
 import type { SessionRegistry } from '../services/session-registry';
@@ -47,9 +48,13 @@ export interface IpcDeps {
   registrar: McpRegistrar;
   hub: HubServer;
   sessions: SessionRegistry;
+  /** 进行中的无线服务发现（ipc:wireless.discover 的取消登记） */
+  discoveries: DiscoveryRegistry;
   broadcast: Broadcast;
   host: HostPort;
   appInfo: () => AppAbout;
+  /** 电脑主机名：二维码配对的名称来源（I-16；只有主进程能取） */
+  hostname: () => string;
   /** O-7：结束会话 → 以新 adbPath 重建核心 → 环境探测 → 广播 ipc:event.env */
   rebuildCore: (adbPath: string | null) => Promise<AdbEnv>;
   /** 路径存在且是普通文件 */

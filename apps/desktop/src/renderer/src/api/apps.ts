@@ -1,7 +1,8 @@
-// API：应用（ipc:apps.list / install / uninstall / start / stop）
+// API：应用（ipc:apps.label / list / install / uninstall / start / stop）
 import type { AppScope } from '../../../shared/types';
 import { invoke } from './client';
 
+export const labelApp = (serial: string, pkg: string) => invoke('ipc:apps.label', { serial, pkg });
 export const listApps = (args: { serial: string; scope?: AppScope; keyword?: string }) => invoke('ipc:apps.list', args);
 export const installApps = (serial: string, apkPaths: string[], replace?: boolean) =>
   invoke('ipc:apps.install', replace === undefined ? { serial, apkPaths } : { serial, apkPaths, replace });

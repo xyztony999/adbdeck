@@ -23,7 +23,8 @@ export const t = {
     activity: '活动流水',
     mcp: 'MCP 接入',
     settings: '设置',
-    addWireless: '添加无线设备',
+    pairNew: '配对新设备',
+    pairedDevices: '已配对设备',
     adbEnv: 'adb 环境',
     agentsOnline: (n: number) => `${n} 个代理在线`,
     envOk: 'adb 可用',
@@ -31,6 +32,7 @@ export const t = {
   },
   common: {
     refresh: '刷新',
+    retry: '重试',
     cancel: '取消',
     ok: '确定',
     save: '保存',
@@ -53,8 +55,8 @@ export const t = {
   },
   devices: {
     title: '设备',
-    empty: '没有发现设备。用 USB 线连接手机并在手机上允许 USB 调试，或添加无线设备。',
-    addWireless: '添加无线设备',
+    empty: '没有发现设备。用 USB 线连接手机并在手机上允许 USB 调试，或配对一台无线设备。',
+    pairNew: '配对新设备',
     envBanner: '未找到 adb：请安装 Android platform-tools，或在设置中指定 adb 路径。',
     openSettings: '打开设置',
     setAsCurrent: '设为当前设备',
@@ -77,39 +79,72 @@ export const t = {
     noCurrent: '未选择设备',
     untracked: '设备跟踪不可用，显示最近一次列表',
     openConsole: '打开控制台',
+    // 设备页汇总带
+    count: (n: number) => `${n} 台设备`,
+    onlineCount: (n: number) => `${n} 台在线`,
+    adbVersion: (v: string) => `adb ${v}`,
   },
   wizard: {
-    title: '添加无线设备',
-    mode: '接入方式',
-    modePairing: '无线调试（配对码）',
-    modeTcpip: '无线（TCP 端口）',
-    modeDirect: '无线连接（已知地址）',
+    title: '配对新设备',
+    // 方式（Radio 切换四种；配对码 / 二维码的 label 取字典 pairing_method）
+    methodTcpip: 'TCP 端口',
+    methodDirect: '已知地址',
+    // 步骤
     stepPair: '配对',
+    stepScan: '扫码配对',
     stepConnect: '连接',
-    host: '主机地址',
+    stepSwitch: '切换端口',
+    // 配对码方式 ①
+    host: 'IP 地址',
     hostPlaceholder: 'IPv4 或主机名，例如 192.168.1.8',
-    port: '配对端口',
-    connectPort: '连接端口',
-    connectPortPlaceholder: '连接端口，与配对端口不同',
+    pairPort: '配对端口',
     code: '配对码',
     codePlaceholder: '手机「无线调试」页面的六位数字',
+    codeHint: '在手机 无线调试 → 使用配对码配对设备 里查看',
+    // 二维码方式 ①
+    qrName: '名称',
+    qrNamePlaceholder: '显示在手机的已配对设备列表里',
+    qrHint: '在手机上打开 无线调试 → 使用二维码配对设备，扫描这个二维码',
+    qrAlt: '配对二维码',
+    waitScan: (n: number) => `等待手机扫码… 剩余 ${n} 秒`,
+    cancelWait: '取消等待',
+    restartWait: '重新等待',
+    waitTimeout: '没有发现手机。请确认手机已扫码，并且和电脑在同一个 Wi-Fi',
+    discoverUnavailable: '无法监听局域网发现服务，可能被防火墙拦截',
+    discoverUnavailableWithFallback: '无法监听局域网发现服务，可能被防火墙拦截。可以改用配对码方式',
+    useCode: '改用配对码',
+    // 连接步 ②
+    connectPort: '连接端口',
+    connectPortPlaceholder: '手机「无线调试」主页面上的端口',
+    connectPortFound: '已自动找到连接端口',
+    connectPortNotFound: '没有自动找到连接端口，请输入手机 无线调试 主页面的端口',
+    discovering: '发现端口中…',
     alias: '别名（可选）',
-    savePairing: '保存配对记录',
-    saveProfile: '保存为连接档案',
+    // TCP 端口方式 ①
+    tcpipDevice: 'USB 设备',
+    tcpipPort: '端口',
+    switching: '切换中…',
+    waitReappear: '等待设备以无线方式重新出现（最多 10 秒）',
+    deviceWillReappear: '设备会先消失再出现',
+    // 已知地址
+    connectionMode: '连接方式',
+    // 两种连接方式的连接动作相同，区别只在手机那头是怎么开启无线连接的
+    directModeHint: {
+      wireless_pairing: '手机「无线调试」主页面上显示的 IP 和端口。电脑之前和这台手机配对过（配对码或二维码）就能直接连',
+      wireless_tcpip: '用数据线执行过「切换 TCP 端口」的设备。不用配对，端口固定（默认 5555），手机重启后要重新切换',
+    },
+    // 按钮
     pairNow: '配对',
     pairing: '配对中…',
     connectNow: '连接',
     connecting: '连接中…',
-    tcpipDevice: 'USB 设备',
-    tcpipPort: '端口',
-    switchPort: '切换端口',
-    switching: '切换中…',
-    waitReappear: '等待设备以无线方式重新出现（最多 10 秒）',
-    deviceWillReappear: '设备会先消失再出现',
+    // 结果
     connected: '已连接，设备出现在列表中',
     connectedPending: '已发送连接请求，设备尚未上线，稍后自动刷新',
-    hostRequired: '请输入主机地址',
-    hostInvalid: '主机须为 IPv4 或主机名',
+    saveFailed: (m: string) => `设备已连接，但没能保存到已配对设备：${m}`,
+    // 校验
+    hostRequired: '请输入 IP 地址',
+    hostInvalid: 'IP 地址须为 IPv4 或主机名',
     portRequired: '请输入端口',
     portRange: '端口须为 1–65535',
     portRangeHigh: '端口须为 1024–65535',
@@ -119,34 +154,38 @@ export const t = {
     noUsbDevice: '没有可切换的 USB 设备，先用 USB 线连接并授权',
     progress: '进度',
   },
-  profiles: {
-    title: '连接档案',
-    newProfile: '新建档案',
-    editProfile: '编辑档案',
+  pairedDevices: {
+    title: '已配对设备',
+    empty: '还没有已配对设备。用「配对新设备」完成一次配对，之后会自动出现在这里。',
+    loadFailed: '读取已配对设备失败',
     alias: '别名',
     address: '地址',
     lastConnected: '上次连接',
     never: '从未',
-    empty: '还没有连接档案。添加无线设备时可勾选「保存为连接档案」。',
+    online: '在线',
+    offline: '离线',
+    switchTo: '切换到该设备',
+    refreshPort: '刷新端口',
+    connected: (alias: string) => `已连接 ${alias}`,
+    connectFailed: '连接失败。核对 IP 和端口是否变了：可「刷新端口」或「编辑」',
+    connectUnpaired: '这台设备还没配对，先配对一次',
+    connectTimeout: '连接超时（15 秒）。确认手机 Wi-Fi 已开启',
+    portUpdated: (port: number) => `已更新端口：${port}`,
+    portUpdatedMerged: (port: number, other: string) => `已更新端口：${port}（与「${other}」是同一地址，已合并为一条）`,
+    portNotFound: '没有发现这台设备。请确认手机已开启无线调试，或手动修改端口',
+    deleted: (alias: string) => `已删除 ${alias}`,
     saved: '已保存',
-    deleted: '已删除',
-    deleteConfirm: (alias: string) => `删除档案 ${alias}？不影响设备连接`,
+    deleteConfirm: (alias: string) => `删除 ${alias}？手机上的配对关系不会被取消`,
+    // 编辑对话框
+    editTitle: '编辑已配对设备',
     aliasPlaceholder: '例如：客厅手机',
     hostPlaceholder: 'IPv4 或主机名',
-    portPlaceholder: '1–65535',
-    aliasRequired: '请输入别名（不超过 32 个字符）',
-    deleteTitle: '删除档案',
-  },
-  pairings: {
-    title: '配对记录',
-    address: '地址',
-    alias: '别名',
-    pairedAt: '配对时间',
-    empty: '没有配对记录',
-    note: '配对凭据由 adb 保存，这里只记录地址与时间。',
-    deleteConfirm: '删除这条配对记录？手机上的配对关系不会被取消',
-    deleted: '已删除',
-    deleteTitle: '删除配对记录',
+    portLabel: '连接端口',
+    editHint: '手机「无线调试」主页面上「IP 地址和端口」显示的就是这两项',
+    aliasTooLong: '别名不能超过 32 个字符',
+    hostRequired: '请输入 IP 地址',
+    portRequired: '请输入连接端口',
+    portRange: '端口须为 1–65535',
   },
   detail: {
     title: '设备详情',
@@ -163,8 +202,13 @@ export const t = {
     notRead: '未读取',
     serial: '序列号',
     product: '产品名',
-    filterProps: '按属性名过滤',
+    filterProps: '按中文名、属性名或值过滤',
     noProps: '未读取到属性',
+    noMatchedProps: '没有匹配的系统属性',
+    // 系统属性卡的常见属性区与卡头的两个文字按钮
+    commonProps: '常见属性',
+    expandAll: '全部展开',
+    collapseAll: '全部折叠',
     offline: '设备离线，属性读取失败',
     unauthorized: '未授权：请在设备上允许 USB 调试',
     propsTimeout: '读取属性超时，点「重新读取」',
@@ -173,7 +217,7 @@ export const t = {
     switchTcpip: '切换到 TCP 端口…',
     disconnect: '断开无线设备',
     switchUsb: '切回 USB',
-    addWireless: '添加无线设备…',
+    pairNew: '配对新设备…',
     state: '状态',
     transport: '传输方式',
     connectionMode: '连接方式',
@@ -452,9 +496,9 @@ export const errorText = (e: IpcError): string => {
     case 'DEV_PROPS_TIMEOUT':
       return '读取属性超时，点「重新读取」';
     case 'DEV_CONNECT_FAILED':
-      return '连接失败。核对地址和端口；配对码方式需先完成配对';
+      return '连接失败。核对地址和端口；没配对过的设备要先配对';
     case 'DEV_CONNECT_TIMEOUT':
-      return '连接超时（15 秒）。确认手机 Wi-Fi 在线';
+      return '连接超时（15 秒）。确认手机 Wi-Fi 已开启';
     case 'DEV_CONNECT_UNPAIRED':
       return '这台设备还没配对，先完成配对再连接';
     case 'DEV_DISCONNECT_FAILED':
@@ -464,25 +508,24 @@ export const errorText = (e: IpcError): string => {
     case 'DEV_TCPIP_FAILED':
       return `切换失败：${message}`;
     case 'DEV_TCPIP_REAPPEAR_TIMEOUT':
-      return '设备没有以无线方式重新出现。确认手机 IP 后用「无线连接」';
+      return '设备没有以无线方式重新出现。确认手机 IP 后用「已知地址」';
     case 'DEV_USB_SWITCH_FAILED':
       return `切回 USB 失败：${message}`;
     case 'DEV_PAIR_INVALID_ARG':
       return '配对地址或配对码格式错误';
     case 'DEV_PAIR_CODE_INVALID':
-      return '配对码不对。核对手机「无线调试」页面的六位数字后重试';
+      return '配对码不对。核对手机上的六位数字后重试';
     case 'DEV_PAIR_TIMEOUT':
-      return '配对超时（15 秒无响应）。确认手机和电脑在同一 Wi-Fi';
+      return '配对超时（15 秒无响应）。确认手机和电脑在同一个 Wi-Fi';
     case 'DEV_PAIR_UNREACHABLE':
-      return '连不上配对地址。确认同一 Wi-Fi、手机已开启无线调试';
+      return '连不上配对地址。确认同一个 Wi-Fi、手机已开启无线调试';
     case 'DEV_PAIR_BUSY':
       return '已有一次配对正在进行，等它结束再试';
     case 'SCR_CAPTURE_TIMEOUT':
       return '截图超时（10 秒），设备负载高时会出现，重试';
-    case 'SCR_CAPTURE_INVALID': {
-      const raw = e.details?.raw;
-      return `截图数据无效：${typeof raw === 'string' ? raw.slice(0, 200) : '输出不是合法 PNG'}`;
-    }
+    case 'SCR_CAPTURE_INVALID':
+      // 核心消息带诊断信息（字节数 / 退出码 / 是否被截断）；details.raw 可能是 PNG 的二进制，不拼进文案
+      return `截图数据无效：${message}。设备正忙或输出被截断时会出现，重试`;
     case 'SCR_SAVE_FAILED':
       return '保存失败，检查目标路径';
     case 'INP_ARG_OUT_OF_RANGE': {
@@ -498,6 +541,15 @@ export const errorText = (e: IpcError): string => {
       return `输入未执行：${message}`;
     case 'APP_LIST_TIMEOUT':
       return '读取应用列表超时，稍后重试或缩小范围';
+    // 应用显示名（v1.8，PageSpec 4.4「获取显示名」行）：NOT_FOUND / PARSE_FAILED / FAILED+TIMEOUT 三种走向
+    case 'APP_LABEL_NOT_FOUND':
+      return '应用不存在，刷新列表';
+    case 'APP_LABEL_PARSE_FAILED':
+      return '无法解析显示名，继续用包名';
+    case 'APP_LABEL_FAILED':
+      return '获取显示名失败，重试';
+    case 'APP_LABEL_TIMEOUT':
+      return '获取显示名超时，重试';
     case 'APP_INSTALL_LOCAL_NOT_FOUND': {
       const p = e.details?.path;
       return `找不到安装包：${typeof p === 'string' ? p : message}`;
@@ -554,17 +606,16 @@ export const errorText = (e: IpcError): string => {
     case 'CFG_STORE_CORRUPT':
       return '配置文件损坏，已备份并重置为默认值';
     case 'CFG_WRITE_FAILED':
-      // 该码由设置 / 档案 / 配对记录的全部写盘共用，文案保持中性（ER-04 / Gate 2 W-02）；切换设备场景用下面的 switchedButNotSaved
+      // 该码由设置 / 已配对设备的全部写盘共用，文案保持中性（ER-04 / Gate 2 W-02）；切换设备场景用上面的 switchedButNotSaved
       return '未能写入配置文件：请检查文件是否被占用、目录是否可写，然后重试';
     case 'CFG_PROFILE_VALIDATE_FAILED': {
-      const field = e.details?.field;
-      return field === 'alias' ? '别名须为 1–32 个字符' : '主机或端口格式不正确';
+      // 通用情形是「主机或端口格式不正确」；别名超长、地址与另一条记录相同带 details 以便说清原因
+      if (e.details?.field === 'alias') return '别名不能超过 32 个字符';
+      if (e.details?.reason === 'address_in_use') return '这个地址已被另一台已配对设备使用';
+      return '主机或端口格式不正确';
     }
-    case 'CFG_PROFILE_ALIAS_DUPLICATE':
-      return '别名已存在，请换一个';
     case 'CFG_PROFILE_NOT_FOUND':
-    case 'CFG_PAIRING_NOT_FOUND':
-      return '记录已不存在，列表已刷新';
+      return '这台设备已从已配对设备中移除，列表已刷新';
     case 'MCP_CONFIG_UNREADABLE':
       return '配置文件不可读，检查文件权限';
     case 'MCP_CONFIG_INVALID':
@@ -590,6 +641,20 @@ export const errorText = (e: IpcError): string => {
       return `操作失败：${message}（${e.code}）`;
     default:
       return `操作失败：${message}（${e.code}）`;
+  }
+};
+
+/** 连接已配对设备失败的文案（PageSpec 4.1 区块 B「连接」行）：提醒地址可能变了，可刷新端口或编辑 */
+export const pairedConnectErrorText = (e: IpcError): string => {
+  switch (e.code) {
+    case 'DEV_CONNECT_FAILED':
+      return t.pairedDevices.connectFailed;
+    case 'DEV_CONNECT_UNPAIRED':
+      return t.pairedDevices.connectUnpaired;
+    case 'DEV_CONNECT_TIMEOUT':
+      return t.pairedDevices.connectTimeout;
+    default:
+      return errorText(e);
   }
 };
 

@@ -49,9 +49,11 @@ function pressCode(): void {
     </div>
     <p v-if="textInvalid || textTooLong" class="panel__hint">{{ t.console.asciiOnly }}</p>
 
-    <div class="panel__row">
-      <span class="secondary panel__label">{{ t.console.keys }}</span>
+    <div class="panel__label secondary">{{ t.console.keys }}</div>
+    <div class="panel__row panel__row--keys">
       <a-button v-for="k in commonKeys" :key="k" size="small" :disabled="disabled" :data-testid="`key-${k}`" @click="pressKey(k)">{{ androidKeycode.find((a) => a.code === k)?.label }}</a-button>
+    </div>
+    <div class="panel__row">
       <a-select :value="undefined" :options="codeOptions" :placeholder="t.console.moreKeys" size="small" class="panel__select" :disabled="disabled" data-testid="more-keys" @change="(v: unknown) => pressKey(String(v))" />
       <a-input-number v-model:value="keyCode" :min="0" :max="300" :precision="0" size="small" :placeholder="t.console.keyCode" :disabled="disabled" data-testid="key-code" @press-enter="pressCode" />
       <a-button size="small" :disabled="disabled || keyCode === undefined" data-testid="key-code-send" @click="pressCode">{{ t.console.send }}</a-button>
@@ -71,19 +73,30 @@ function pressCode(): void {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* 六个常用键固定 3 × 2 等宽网格：不再因换行落单一个 */
+.panel__row--keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.panel__row--keys :deep(.ant-btn) {
+  width: 100%;
+  padding-inline: 0;
+}
 .panel__row :deep(.ant-input) {
   flex: 1;
-  min-width: 220px;
+  min-width: 180px;
 }
 .panel__hint {
   margin: 0;
   color: var(--adb-warning);
-  font-size: 12px;
+  font-size: var(--adb-fs-xs);
 }
 .panel__label {
-  margin-right: 4px;
+  font-size: var(--adb-fs-xs);
 }
 .panel__select {
-  width: 150px;
+  flex: 1;
+  min-width: 120px;
 }
 </style>

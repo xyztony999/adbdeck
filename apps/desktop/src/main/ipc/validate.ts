@@ -20,6 +20,20 @@ export const optString = (p: Record<string, unknown>, key: string): string | und
   return v;
 };
 
+/** 只查类型的必填字符串：空串也放行，取值是否合法由调用方判断（错误码随之不同，如 CFG_PROFILE_VALIDATE_FAILED） */
+export const needText = (p: Record<string, unknown>, key: string): string => {
+  const v = p[key];
+  if (typeof v !== 'string') throw argInvalid(key, `${key} 须为字符串`);
+  return v;
+};
+
+/** 只查类型的必填整数：范围由调用方判断（错误码随之不同，如 CFG_PROFILE_VALIDATE_FAILED） */
+export const needInteger = (p: Record<string, unknown>, key: string): number => {
+  const v = p[key];
+  if (typeof v !== 'number' || !Number.isInteger(v)) throw argInvalid(key, `${key} 须为整数`);
+  return v;
+};
+
 export const needBool = (p: Record<string, unknown>, key: string): boolean => {
   const v = p[key];
   if (typeof v !== 'boolean') throw argInvalid(key, `${key} 须为布尔值`);

@@ -48,7 +48,7 @@ export const formatBytes = (n: number | null | undefined): string => {
 /** 相对时间：N 秒 / 分钟 / 小时 / 天前 */
 export const relativeTime = (iso: string | null | undefined, now: Date = new Date()): string => {
   const d = toDate(iso);
-  if (!d) return t.profiles.never;
+  if (!d) return t.pairedDevices.never;
   const diff = Math.max(0, now.getTime() - d.getTime());
   const s = Math.floor(diff / 1000);
   if (s < 60) return `${s} 秒前`;

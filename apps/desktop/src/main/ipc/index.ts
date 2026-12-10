@@ -1,4 +1,4 @@
-// IPC 注册表：汇总全部 handler，保证与契约一致（EC-02：47 个请求通道全部有 handler、无重复、无契约外通道）。
+// IPC 注册表：汇总全部 handler，保证与契约一致（EC-02：49 个请求通道全部有 handler、无重复、无契约外通道）。
 import { REQUEST_CHANNELS, type EventChannel, type IpcEventMap, type RequestChannel } from '../../shared/channels';
 import { failWith, toIpcError } from '../../shared/result';
 import { createAppsHandlers } from './apps';
@@ -8,9 +8,10 @@ import { createFilesHandlers } from './files';
 import { createHubDialogHandlers } from './hub-dialog';
 import { createLogcatHandlers } from './logcat';
 import { createMcpHandlers } from './mcp';
-import { createProfilesHandlers } from './profiles';
+import { createPairedDevicesHandlers } from './paired-devices';
 import { createScreenInputHandlers } from './screen-input';
 import { createShellHandlers } from './shell';
+import { createWirelessHandlers } from './wireless';
 import type { HandlerEntry, IpcDeps, IpcHandler } from './types';
 
 export type { Broadcast, HandlerEntry, HostPort, IpcDeps, IpcHandler } from './types';
@@ -21,7 +22,8 @@ export function createIpcHandlers(deps: IpcDeps): Map<RequestChannel, IpcHandler
   const entries: HandlerEntry[] = [
     ...createEnvSettingsHandlers(deps),
     ...createDevicesHandlers(deps),
-    ...createProfilesHandlers(deps),
+    ...createWirelessHandlers(deps),
+    ...createPairedDevicesHandlers(deps),
     ...createScreenInputHandlers(deps),
     ...createAppsHandlers(deps),
     ...createFilesHandlers(deps),

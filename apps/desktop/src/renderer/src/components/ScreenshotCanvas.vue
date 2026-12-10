@@ -135,12 +135,14 @@ const trailStyle = computed(() => {
 <template>
   <div ref="container" class="canvas" data-testid="screenshot-canvas">
     <div v-if="url" class="canvas__img-wrap" :style="{ width: `${rendered.width}px`, height: `${rendered.height}px` }">
+      <!-- 图片尺寸显式钉在等比缩放后的渲染尺寸：外层容器只负责定位，不约束子元素 -->
       <img
         :src="url"
         alt=""
         draggable="false"
         class="canvas__img"
         :class="{ 'canvas__img--disabled': !canAct }"
+        :style="{ width: `${rendered.width}px`, height: `${rendered.height}px` }"
         data-testid="canvas-img"
         @mousedown="onDown"
         @mousemove="onMove"
@@ -170,7 +172,7 @@ const trailStyle = computed(() => {
   justify-content: center;
   background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
-  border-radius: 4px;
+  border-radius: var(--adb-radius-md);
   overflow: hidden;
 }
 .canvas__img-wrap {
@@ -191,19 +193,22 @@ const trailStyle = computed(() => {
   inset: 0;
   pointer-events: none;
 }
+/* 最近点按：空心环标出落点（同 Android「显示点按操作反馈」） */
 .canvas__mark {
   inset: auto;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--adb-primary) 80%, transparent);
+  border: 2px solid var(--adb-primary);
+  background: var(--adb-primary-soft-bg);
 }
 .canvas__hover {
   position: absolute;
-  padding: 1px 4px;
-  background: rgba(0, 0, 0, 0.7);
-  border-radius: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--adb-border);
+  border-radius: var(--adb-radius-pill);
+  background: rgba(5, 7, 12, 0.86);
   pointer-events: none;
 }
 .canvas__overlay {
@@ -212,7 +217,7 @@ const trailStyle = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-  font-size: 14px;
+  background: rgba(5, 7, 12, 0.6);
+  font-size: var(--adb-fs-md);
 }
 </style>

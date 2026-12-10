@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 具体的空状态（PageSpec 1.4：每页有具体的空状态文案与一个下一步按钮）
+// 具体的空状态（PageSpec 1.4：每页有具体的空状态文案与一个下一步按钮）；观感见 styles/theme.css 的 .empty-state
 defineProps<{
   title: string;
   hint?: string;
@@ -15,23 +15,3 @@ const emit = defineEmits<{ action: [] }>();
     <a-button v-if="actionText" type="primary" data-testid="empty-action" @click="emit('action')">{{ actionText }}</a-button>
   </div>
 </template>
-
-<style scoped>
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 40px 24px;
-  text-align: center;
-}
-.empty-state__title {
-  margin: 0;
-  max-width: 560px;
-}
-.empty-state__hint {
-  margin: 0;
-  max-width: 560px;
-}
-</style>

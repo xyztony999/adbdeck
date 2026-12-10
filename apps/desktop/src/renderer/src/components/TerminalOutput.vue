@@ -59,7 +59,7 @@ watch(
     <p v-if="entries.length === 0" class="secondary empty">{{ t.terminal.empty }}</p>
     <VirtualList v-else ref="vlist" :items="lines" :item-height="ROW" height="100%" :key-of="(l: Line, i: number) => `${i}:${l.key}`">
       <template #default="{ item }">
-        <div class="term__line mono" :class="`term__line--${item.kind}`" :data-kind="item.kind">{{ item.text }}</div>
+        <div class="term__line mono" :class="`term__line--${item.kind}`" :data-kind="item.kind" :title="item.text">{{ item.text }}</div>
       </template>
     </VirtualList>
   </div>
@@ -67,27 +67,31 @@ watch(
 
 <style scoped>
 .term {
+  /* 横向 flex 容器里的唯一子项：占满剩余宽度（内容无固有宽度，不写 flex: 1 会塌成 0 宽） */
+  flex: 1;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   background: var(--adb-bg-deep);
   border: 1px solid var(--adb-border);
-  border-radius: 4px;
+  border-radius: var(--adb-radius-md);
   padding: 8px 0;
 }
 .empty {
   padding: 8px 12px;
   margin: 0;
 }
+/* 固定行高（20px）的虚拟列表：一行一条，超长行尾部省略号、悬停看全文（折行会压到下一行） */
 .term__line {
   padding: 0 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
   line-height: 20px;
 }
 .term__line--echo {
   color: var(--adb-primary);
   font-weight: 600;
-  margin-top: 4px;
 }
 .term__line--stderr {
   color: var(--adb-error);
@@ -95,6 +99,5 @@ watch(
 .term__line--tail {
   color: var(--adb-text-secondary);
   border-bottom: 1px dashed var(--adb-border);
-  margin-bottom: 4px;
 }
 </style>

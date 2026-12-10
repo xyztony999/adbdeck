@@ -15,7 +15,7 @@ export function platformName(): ReturnType<typeof adbcore.platformName> {
 }
 
 /**
- * 用户配置目录（settings.json / profiles.json / pairings.json / hub.json 所在）。
+ * 用户配置目录（settings.json / paired-devices.json / hub.json 所在）。
  * 与 MCP 服务读取 hub.json / settings.json 用核心的同一解析——两处各算一次会在 macOS 上分叉（Gate 2 W-09）。
  */
 export function configDir(): string {

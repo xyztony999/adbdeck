@@ -17,8 +17,10 @@ import type {
   Locale,
   LogcatEndReason,
   LogLevel,
+  PairingMethod,
   PairingStatus,
   Platform,
+  PropertyGroup,
   RegistrationStatus,
   TransferDirection,
   TransferStatus,
@@ -51,16 +53,23 @@ export const deviceTransport: ColorDictItem<DeviceTransport>[] = [
 
 export const connectionMode: ColorDictItem<ConnectionMode>[] = [
   { code: 'usb', label: 'USB', color: 'default' },
-  { code: 'wireless_pairing', label: '无线调试（配对码）', color: 'processing' },
+  { code: 'wireless_pairing', label: '无线调试（配对）', color: 'processing' },
   { code: 'wireless_tcpip', label: '无线（TCP 端口）', color: 'cyan' },
 ];
 
 export const pairingStatus: ColorDictItem<PairingStatus>[] = [
   { code: 'idle', label: '未开始', color: 'default' },
+  { code: 'waiting', label: '等待扫码', color: 'processing' },
   { code: 'pairing', label: '配对中', color: 'processing' },
   { code: 'paired', label: '已配对', color: 'cyan' },
+  { code: 'discovering', label: '发现端口中', color: 'processing' },
   { code: 'connecting', label: '连接中', color: 'processing' },
   { code: 'failed', label: '失败', color: 'error' },
+];
+
+export const pairingMethod: ColorDictItem<PairingMethod>[] = [
+  { code: 'code', label: '配对码', color: 'default' },
+  { code: 'qr', label: '二维码', color: 'cyan' },
 ];
 
 export const registrationStatus: ColorDictItem<RegistrationStatus>[] = [
@@ -109,6 +118,23 @@ export const logcatEndReason: ColorDictItem<LogcatEndReason>[] = [
   { code: 'device_lost', label: '设备丢失', color: 'warning' },
   { code: 'host_exit', label: '宿主退出', color: 'default' },
   { code: 'error', label: '错误', color: 'error' },
+];
+
+/** property_group（v1.6）：系统属性分组，顺序即界面上的分组显示顺序；只作折叠标题（纯文字 + 条数），不着色 */
+export const propertyGroup: DictItem<PropertyGroup>[] = [
+  { code: 'build', label: '系统版本与构建' },
+  { code: 'hardware', label: '硬件平台' },
+  { code: 'product', label: '产品信息' },
+  { code: 'boot', label: '启动与安全' },
+  { code: 'storage', label: '存储与加密' },
+  { code: 'services', label: '系统服务状态' },
+  { code: 'network', label: '网络与通话' },
+  { code: 'media', label: '多媒体与外设' },
+  { code: 'runtime', label: '运行时与兼容性' },
+  { code: 'debug', label: '调试与日志' },
+  { code: 'vendor', label: '厂商定制' },
+  { code: 'config', label: '系统配置与状态' },
+  { code: 'other', label: '其他' },
 ];
 
 export const appScope: DictItem<AppScope>[] = [

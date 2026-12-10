@@ -15,54 +15,63 @@ const sourceColor = (code: string): string => activitySource.find((s) => s.code 
 <template>
   <div class="wall" data-testid="screenshot-wall">
     <EmptyState v-if="shots.length === 0" :title="t.activity.wallEmpty" />
-    <div v-for="s in shots" :key="s.id" class="wall__item" data-testid="wall-item" @click="emit('open', s)">
+    <button v-for="s in shots" :key="s.id" type="button" class="wall__item" data-testid="wall-item" @click="emit('open', s)">
       <img v-if="s.url" :src="s.url" alt="" class="wall__img" />
-      <div v-else class="wall__img wall__img--empty">{{ t.console.empty }}</div>
-      <div class="wall__meta">
+      <span v-else class="wall__img wall__img--empty">{{ t.console.empty }}</span>
+      <span class="wall__meta">
         <a-tag :color="sourceColor(s.event.source)" class="wall__tag">{{ sourceLabel(s.event.source) }}</a-tag>
         <span class="mono secondary">{{ formatTime(s.event.at) }}</span>
-      </div>
-    </div>
+      </span>
+    </button>
   </div>
 </template>
 
 <style scoped>
 .wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 12px;
 }
 .wall__item {
-  border: 1px solid var(--adb-border);
-  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
+  border: 1px solid var(--adb-border);
+  border-radius: var(--adb-radius-md);
+  background: var(--adb-bg-container);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  background: var(--adb-bg-deep);
+  transition: border-color 0.15s;
 }
 .wall__item:hover {
   border-color: var(--adb-primary);
 }
 .wall__img {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   aspect-ratio: 9 / 16;
   object-fit: contain;
   background: var(--adb-bg-deep);
 }
 .wall__img--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   color: var(--adb-text-secondary);
+  font-size: var(--adb-fs-xs);
 }
 .wall__meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--adb-border);
 }
 .wall__tag {
-  margin: 0;
+  flex: none;
 }
 </style>

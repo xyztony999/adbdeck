@@ -4,6 +4,7 @@ import type {
   AdbEnv,
   ActivityEvent,
   ActivitySource,
+  AppLabel,
   AppListResult,
   AppOpResult,
   AppScope,
@@ -12,6 +13,8 @@ import type {
   Device,
   DeviceChangeEvent,
   DeviceDetail,
+  DiscoverMode,
+  DiscoverResult,
   DisconnectResult,
   FileListResult,
   FileTransfer,
@@ -20,6 +23,7 @@ import type {
   LogcatHandle,
   LogcatLine,
   LogcatSession,
+  MdnsServiceType,
   OutputStream,
   PairResult,
   Screenshot,
@@ -48,6 +52,10 @@ export interface AdbCore {
   pair: {
     start(args: { host: string; port: number; code: string }): Promise<PairResult>;
   };
+  /** 无线服务发现（mDNS 浏览，D3 契约 core.wireless.discover）：取消 → 以已发现的部分 resolve；环境问题不 reject（D-12） */
+  wireless: {
+    discover(args: { services?: MdnsServiceType[]; timeoutMs?: number; mode?: DiscoverMode; signal?: AbortSignal }): Promise<DiscoverResult>;
+  };
   screen: {
     capture(serial: string): Promise<Screenshot>;
   };
@@ -58,6 +66,8 @@ export interface AdbCore {
     key(args: { serial: string; key: string }): Promise<InputEvent>;
   };
   apps: {
+    /** 按需解析单个应用的显示名（v1.8）：拉取 base.apk 到临时目录（用完即删）并解析；不产生活动事件 */
+    label(args: { serial: string; pkg: string }): Promise<AppLabel>;
     list(args: { serial: string; scope?: AppScope; keyword?: string }): Promise<AppListResult>;
     install(args: { serial: string; apk: string; replace?: boolean }): Promise<AppOpResult>;
     uninstall(args: { serial: string; pkg: string }): Promise<AppOpResult>;

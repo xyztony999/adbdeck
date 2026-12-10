@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// 应用（PageSpec 4.4）：范围 / 关键字（300 ms 防抖，传 keyword 并在客户端再过滤）/ 安装 / 启动 / 停止 / 卸载；长列表虚拟滚动
+// 应用（PageSpec 4.4）：范围 / 关键字（300 ms 防抖，传 keyword 并在客户端再过滤）/ 安装 / 启动 / 停止 / 卸载；长列表虚拟滚动。
+// 应用名列默认显示包名，点按经 ipc:apps.label 按需取显示名并缓存在 store 会话内存（v1.8 / D0 R-N1：不自动批量取）。
+// 工作台页面：列表是一张撑满的无内距卡片，表头安静，行悬停提亮。
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import type { AppPackageInfo, AppScope } from '../../../shared/types';
@@ -9,9 +11,11 @@ import DeviceGate from '@/components/DeviceGate.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import VirtualList from '@/components/VirtualList.vue';
 import { errorText, t } from '@/locales/zh-CN';
+import { useAppsStore } from '@/stores/apps';
 import { useDevicesStore } from '@/stores/devices';
 
 const devices = useDevicesStore();
+const apps = useAppsStore();
 const serial = computed(() => devices.current?.serial ?? null);
 const device = computed(() => devices.current);
 const ready = computed(() => devices.currentReady);
@@ -117,12 +121,20 @@ async function doInstall(): Promise<void> {
 
 const rowBusy = ref<string | null>(null);
 
+/** 获取显示名（PageSpec 4.4「获取显示名」）：进行中该行转圈；成功后名称列就地替换；失败按三种文案提示，列表不变 */
+async function fetchLabel(a: AppPackageInfo): Promise<void> {
+  if (!serial.value) return;
+  const r = await apps.fetchLabel(a.package);
+  if (!r.ok) void message.error(errorText(r.error));
+}
+
 async function doStart(a: AppPackageInfo): Promise<void> {
   if (!serial.value) return;
   rowBusy.value = a.package;
   try {
     const r = await startApp(serial.value, a.package);
-    if (r.ok) return void message.success(t.apps.started(r.data.message ?? a.name));
+    // 成功提示用显示名（PageSpec 4.4 v1.8）；核心成功时 message 恒为入口组件名，不直接展示
+    if (r.ok) return void message.success(t.apps.started(apps.nameOf(a.package)));
     if (r.error.code === 'APP_START_NO_LAUNCHER') {
       promptComponent(a);
       return;
@@ -152,7 +164,7 @@ async function doStartWithComponent(): Promise<void> {
   try {
     const r = await startApp(serial.value, compTarget.value.package, component);
     if (r.ok) {
-      void message.success(t.apps.started(r.data.message ?? component));
+      void message.success(t.apps.started(apps.nameOf(compTarget.value.package)));
       compOpen.value = false;
     } else void message.error(errorText(r.error));
   } finally {
@@ -185,16 +197,15 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
     rowBusy.value = null;
   }
 }
-
 </script>
 
 <template>
-  <div class="page apps" data-testid="apps-view">
+  <div class="workbench" data-testid="apps-view">
     <DeviceGate :device="device" />
     <header class="page-header">
       <h2 class="page-title">{{ t.apps.title }}</h2>
       <div class="toolbar">
-        <a-radio-group v-model:value="scope" :disabled="!ready" data-testid="apps-scope">
+        <a-radio-group v-model:value="scope" :disabled="!ready" size="small" data-testid="apps-scope">
           <a-radio-button value="third_party">{{ t.apps.scopeThird }}</a-radio-button>
           <a-radio-button value="all">{{ t.apps.scopeAll }}</a-radio-button>
         </a-radio-group>
@@ -204,8 +215,8 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
       </div>
     </header>
 
-    <a-alert v-if="listError" type="error" show-icon :message="listError" class="banner" />
-    <a-alert v-if="partial" type="warning" show-icon class="banner" data-testid="apps-partial">
+    <a-alert v-if="listError" type="error" show-icon :message="listError" />
+    <a-alert v-if="partial" type="warning" show-icon data-testid="apps-partial">
       <template #message>
         <span>{{ t.apps.partial }}</span>
         <a-button type="link" size="small" @click="load()">{{ t.apps.refresh }}</a-button>
@@ -213,38 +224,60 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
     </a-alert>
 
     <EmptyState v-if="!loading && filtered.length === 0" :title="items.length === 0 ? t.apps.empty : t.apps.emptyFiltered" />
-    <div v-else class="apps__list">
+    <section v-else class="card card--flush apps__list">
       <div class="apps__head">
-        <span>{{ t.apps.name }}</span><span>{{ t.apps.package }}</span><span>{{ t.apps.version }}</span><span>{{ t.apps.system }}</span><span>{{ t.apps.enabled }}</span><span />
+        <span>{{ t.apps.name }}</span>
+        <span>{{ t.apps.package }}</span>
+        <span>{{ t.apps.version }}</span>
+        <span>{{ t.apps.system }}</span>
+        <span>{{ t.apps.enabled }}</span>
+        <span />
       </div>
-      <VirtualList :items="filtered" :item-height="36" height="calc(100% - 36px)" :key-of="(a: AppPackageInfo) => a.package" data-testid="apps-list">
-        <template #default="{ item }">
-          <div class="apps__row" :data-pkg="item.package">
-            <span class="ellipsis" :title="item.name">{{ item.name }}</span>
-            <span class="mono ellipsis" :title="item.package">{{ item.package }}</span>
-            <span class="ellipsis">{{ item.versionName || t.common.none }}<span v-if="item.versionCode !== null" class="secondary"> ({{ item.versionCode }})</span></span>
-            <span><a-tag v-if="item.system" class="tag">{{ t.apps.systemTag }}</a-tag></span>
-            <span><a-tag :color="item.enabled ? 'success' : 'default'" class="tag">{{ item.enabled ? t.apps.enabled : t.apps.disabled }}</a-tag></span>
-            <span class="apps__actions" @click.stop>
-              <a-button type="link" size="small" :loading="rowBusy === item.package" :disabled="!ready" @click="doStart(item)">{{ t.apps.start }}</a-button>
-              <a-button type="link" size="small" :disabled="!ready" @click="doStop(item)">{{ t.apps.stop }}</a-button>
-              <a-popconfirm v-if="!item.system" :title="t.apps.uninstallConfirm(item.name)" :ok-text="t.common.ok" :cancel-text="t.common.cancel" @confirm="doUninstall(item)">
-                <a-button type="link" size="small" danger :disabled="!ready">{{ t.apps.uninstall }}</a-button>
-              </a-popconfirm>
-            </span>
-          </div>
-        </template>
-      </VirtualList>
-    </div>
+      <div class="apps__scroll">
+        <VirtualList :items="filtered" :item-height="36" height="100%" :key-of="(a: AppPackageInfo) => a.package" data-testid="apps-list">
+          <template #default="{ item }">
+            <div class="apps__row" :data-pkg="item.package">
+              <!-- 应用名（文本态按钮）：默认包名，点按取显示名并替换；title 恒为包名（PageSpec 4.4 区块 A） -->
+              <button
+                type="button"
+                class="ellipsis apps__name"
+                data-testid="app-name-cell"
+                :title="item.package"
+                :disabled="!ready"
+                @click="fetchLabel(item)"
+              >
+                <a-spin v-if="apps.isLoading(item.package)" size="small" data-testid="app-name-loading" />
+                <span v-else>{{ apps.nameOf(item.package) }}</span>
+              </button>
+              <span class="mono ellipsis" :title="item.package">{{ item.package }}</span>
+              <span class="ellipsis">{{ item.versionName || t.common.none }}<span v-if="item.versionCode !== null" class="secondary"> ({{ item.versionCode }})</span></span>
+              <span><a-tag v-if="item.system">{{ t.apps.systemTag }}</a-tag></span>
+              <!-- 「已启用」是绝大多数应用的常态：安静的次要色文字，只有被停用的才出琥珀标签 -->
+              <span class="apps__state">
+                <a-tag v-if="!item.enabled" color="warning">{{ t.apps.disabled }}</a-tag>
+                <span v-else class="secondary">{{ t.apps.enabled }}</span>
+              </span>
+              <span class="row-actions">
+                <a-button type="link" size="small" class="is-accent" :loading="rowBusy === item.package" :disabled="!ready" @click="doStart(item)">{{ t.apps.start }}</a-button>
+                <a-button type="link" size="small" :disabled="!ready" @click="doStop(item)">{{ t.apps.stop }}</a-button>
+                <a-popconfirm v-if="!item.system" :title="t.apps.uninstallConfirm(apps.nameOf(item.package))" :ok-text="t.common.ok" :cancel-text="t.common.cancel" @confirm="doUninstall(item)">
+                  <a-button type="link" size="small" danger :disabled="!ready">{{ t.apps.uninstall }}</a-button>
+                </a-popconfirm>
+              </span>
+            </div>
+          </template>
+        </VirtualList>
+      </div>
+    </section>
 
     <a-modal :open="compOpen" :title="t.apps.noLauncherTitle" :confirm-loading="compBusy" :ok-text="t.apps.start" :cancel-text="t.common.cancel" @ok="doStartWithComponent" @cancel="compOpen = false">
-      <p class="secondary">{{ t.apps.noLauncher }}</p>
-      <a-input v-model:value="componentInput" placeholder="com.example.app/.MainActivity" data-testid="component-input" />
+      <p class="prose modal-note">{{ t.apps.noLauncher }}</p>
+      <a-input v-model:value="componentInput" class="mono" placeholder="com.example.app/.MainActivity" data-testid="component-input" />
     </a-modal>
 
     <a-modal :open="installOpen" :title="t.apps.installTitle" :confirm-loading="installing" :ok-text="t.apps.install" :cancel-text="t.common.cancel" :closable="!installing" :mask-closable="!installing" @ok="doInstall" @cancel="installOpen = false">
       <ul class="apk-list">
-        <li v-for="p in apkPaths" :key="p" class="mono">
+        <li v-for="p in apkPaths" :key="p" class="mono ellipsis">
           {{ baseName(p) }}
           <span v-if="installing && installCurrent === baseName(p)" class="secondary"> {{ t.apps.installing(baseName(p), installElapsed) }}</span>
         </li>
@@ -255,50 +288,69 @@ async function doUninstall(a: AppPackageInfo): Promise<void> {
 </template>
 
 <style scoped>
-.apps {
-  display: flex;
-  flex-direction: column;
-}
-.banner {
-  margin-bottom: 12px;
-}
 .apps__list {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 .apps__head,
 .apps__row {
   display: grid;
-  grid-template-columns: 1.4fr 2fr 1fr 80px 90px 200px;
-  gap: 8px;
+  grid-template-columns: minmax(120px, 1.3fr) minmax(160px, 2fr) minmax(96px, 1fr) 60px 76px 176px;
+  gap: 10px;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 12px 0 16px;
 }
 .apps__head {
+  flex: none;
   height: 36px;
-  color: var(--adb-text-secondary);
   border-bottom: 1px solid var(--adb-border);
+  color: var(--adb-text-secondary);
+  font-size: var(--adb-fs-xs);
+  font-weight: 600;
+}
+.apps__scroll {
+  flex: 1;
+  min-height: 0;
 }
 .apps__row {
   height: 36px;
   border-bottom: 1px solid var(--adb-border);
 }
 .apps__row:hover {
-  background: var(--adb-bg-hover);
+  background: var(--adb-bg-elevated);
 }
-.tag {
+/* 应用名列是文本态按钮（PageSpec 4.4）：默认包名同正文色，悬停转强调色示意可点 */
+.apps__name {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  text-align: left;
+  color: var(--adb-text);
+  cursor: pointer;
+}
+.apps__name:not(:disabled):hover {
+  color: var(--adb-primary);
+}
+.apps__name:disabled {
+  cursor: default;
+}
+.apps__row .ant-tag {
   margin: 0;
 }
-.apps__actions {
-  white-space: nowrap;
-}
 .apk-list {
-  padding-left: 18px;
   margin: 0 0 12px;
+  padding-left: 18px;
+  line-height: 1.8;
 }
 .replace {
   margin-top: 4px;
+}
+.modal-note {
+  margin-bottom: 10px;
+  font-size: var(--adb-fs-sm);
+  color: var(--adb-text);
 }
 </style>

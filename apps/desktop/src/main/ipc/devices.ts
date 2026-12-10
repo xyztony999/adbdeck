@@ -1,7 +1,7 @@
 // 设备：ipc:devices.* 与 ipc:pair.start（IPC 契约 4.4.2「设备」）。
 // 副作用：连接 / 配对的进度广播 ipc:event.pairing；活动事件（connection）由核心 events 经总线自动到达渲染层。
 import { fail, failWith, ok, toIpcError, type IpcError } from '../../shared/result';
-import type { PairingProgress, PairingStatus } from '../../shared/types';
+import type { PairingProgress } from '../../shared/types';
 import { entry } from './types';
 import type { HandlerEntry, HandlerFn, IpcDeps } from './types';
 import { guard } from './util';
@@ -9,20 +9,21 @@ import { asRecord, needInt, needString, optBool, optInt } from './validate';
 
 const PAIR_CODE_RE = /^\d{6}$/;
 
-/** 广播配对 / 连接进度（添加无线设备向导据 ipc:event.pairing 显示步骤） */
-export const publishPairing = (deps: IpcDeps, state: PairingStatus, host: string, port: number, error?: IpcError): void => {
-  const progress: PairingProgress = { state, host, port, ...(error ? { error: { code: error.code, message: error.message } } : {}) };
+/** 广播配对 / 连接进度（载荷见契约 4.4.3；配对新设备向导与已配对设备区据 ipc:event.pairing 显示状态） */
+export const publishPairing = (deps: IpcDeps, progress: PairingProgress): void => {
   deps.broadcast('ipc:event.pairing', progress);
 };
 
+const progressError = (error: IpcError): { code: string; message: string } => ({ code: error.code, message: error.message });
+
 /** 连接类调用的统一包装：先广播 connecting，失败广播 failed 并归一为 IpcResult */
 export const withConnectProgress = async <T>(deps: IpcDeps, host: string, port: number, run: () => Promise<T>): Promise<{ ok: true; data: T } | { ok: false; error: IpcError }> => {
-  publishPairing(deps, 'connecting', host, port);
+  publishPairing(deps, { state: 'connecting', host, port });
   try {
     return ok(await run());
   } catch (e) {
     const error = toIpcError(e);
-    publishPairing(deps, 'failed', host, port, error);
+    publishPairing(deps, { state: 'failed', host, port, error: progressError(error) });
     return failWith(error);
   }
 };
@@ -76,14 +77,14 @@ export function createDevicesHandlers(deps: IpcDeps): HandlerEntry[] {
     const port = needInt(p, 'port', 1, 65535);
     const code = needString(p, 'code');
     if (!PAIR_CODE_RE.test(code)) return fail('SYS_ARG_INVALID', '配对码须为 6 位数字', { field: 'code' });
-    publishPairing(deps, 'pairing', host, port);
+    publishPairing(deps, { state: 'pairing', host, port });
     try {
       const result = await deps.core.current.pair.start({ host, port, code });
-      publishPairing(deps, 'paired', host, port);
+      publishPairing(deps, { state: 'paired', host, port });
       return ok(result);
     } catch (e) {
       const error = toIpcError(e);
-      publishPairing(deps, 'failed', host, port, error);
+      publishPairing(deps, { state: 'failed', host, port, error: progressError(error) });
       return failWith(error);
     }
   };

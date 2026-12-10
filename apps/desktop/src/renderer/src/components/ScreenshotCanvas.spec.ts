@@ -84,4 +84,14 @@ describe('ScreenshotCanvas · 点按 / 滑动 / 越界', () => {
     const empty = mountUi(ScreenshotCanvas, { props: { url: null, width: 100, height: 200 } }).wrapper;
     expect(empty.find('[data-testid="canvas-img"]').exists()).toBe(false);
   });
+
+  it('图片尺寸钉在等比缩放后的渲染尺寸（否则按原图分辨率铺开，被容器裁掉右侧和下方）', async () => {
+    const { wrapper } = mountUi(ScreenshotCanvas, { props: { url: 'data:image/png;base64,AAAA', width: 1080, height: 2400 } });
+    await flush();
+    await flush();
+    // 容器 400×800：1080×2400 等比渲染为 360×800
+    const style = wrapper.get('[data-testid="canvas-img"]').attributes('style') ?? '';
+    expect(style).toContain('width: 360px');
+    expect(style).toContain('height: 800px');
+  });
 });

@@ -11,36 +11,41 @@ const emit = defineEmits<{ close: []; save: [shot: ShotItem]; remove: [shot: Sho
 <template>
   <a-modal :open="shot !== null" :footer="null" :width="720" destroy-on-close @cancel="emit('close')">
     <div v-if="shot" class="viewer" data-testid="image-viewer">
-      <img v-if="shot.url" :src="shot.url" alt="" class="viewer__img" />
-      <div v-else class="viewer__img viewer__img--empty">{{ t.activity.noOutput }}</div>
+      <div class="viewer__stage">
+        <img v-if="shot.url" :src="shot.url" alt="" class="viewer__img" />
+        <span v-else class="viewer__empty secondary">{{ t.activity.noOutput }}</span>
+      </div>
       <div class="viewer__meta">
-        <span>{{ shot.event.serial ?? t.common.none }}</span>
+        <span class="mono secondary ellipsis">{{ shot.event.serial ?? t.common.none }}</span>
         <span class="mono secondary">{{ formatTime(shot.event.at) }}</span>
-        <a-space class="viewer__actions">
+        <div class="toolbar viewer__actions">
           <a-button type="primary" :loading="saving" data-testid="viewer-save" @click="emit('save', shot)">{{ t.activity.saveImage }}</a-button>
           <a-button danger data-testid="viewer-remove" @click="emit('remove', shot)">{{ t.activity.removeImage }}</a-button>
           <a-button @click="emit('close')">{{ t.common.close }}</a-button>
-        </a-space>
+        </div>
       </div>
     </div>
   </a-modal>
 </template>
 
 <style scoped>
+.viewer__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  border: 1px solid var(--adb-border);
+  border-radius: var(--adb-radius-md);
+  background: var(--adb-bg-deep);
+}
 .viewer__img {
   display: block;
   max-width: 100%;
   max-height: 70vh;
-  margin: 0 auto;
   object-fit: contain;
-  background: var(--adb-bg-deep);
 }
-.viewer__img--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 240px;
-  color: var(--adb-text-secondary);
+.viewer__empty {
+  padding: 48px;
 }
 .viewer__meta {
   display: flex;
@@ -49,6 +54,6 @@ const emit = defineEmits<{ close: []; save: [shot: ShotItem]; remove: [shot: Sho
   margin-top: 12px;
 }
 .viewer__actions {
-  margin-left: auto;
+  flex: 1;
 }
 </style>

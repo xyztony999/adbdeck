@@ -12,7 +12,7 @@ export const switchUsb = (serial: string) => invoke('ipc:devices.usb', { serial 
 export const startPairing = (host: string, port: number, code: string) => invoke('ipc:pair.start', { host, port, code });
 
 export const onDevicesChanged = (handler: (e: DeviceChangeEvent) => void) => subscribe('ipc:event.devices', handler);
-/** 配对 / 连接进度（添加无线设备向导打开期间订阅） */
+/** 配对 / 连接进度（配对新设备向导打开期间订阅；已配对设备刷新端口也经它广播 discovering） */
 export const onPairingProgress = (handler: (p: PairingProgress) => void) => subscribe('ipc:event.pairing', handler);
 
 export type { Device };

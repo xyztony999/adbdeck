@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 设备门控横幅（PageSpec 1.4）：需设备的页面在当前设备 state ≠ device 时显示并禁用操作
+// 设备门控横幅（PageSpec 1.4）：需设备的页面在当前设备 state ≠ device 时显示并禁用操作；观感见 styles/theme.css 的 .banner
 import { computed } from 'vue';
 import { WarningOutlined } from '@ant-design/icons-vue';
 import type { Device } from '../../../shared/types';
@@ -25,22 +25,8 @@ const blocked = computed(() => props.device !== null && props.device.state !== '
 </script>
 
 <template>
-  <div v-if="blocked" class="gate" data-testid="device-gate">
-    <WarningOutlined />
+  <div v-if="blocked" class="banner banner--warning" role="status" data-testid="device-gate">
+    <WarningOutlined class="banner__icon" />
     <span>{{ text }}</span>
   </div>
 </template>
-
-<style scoped>
-.gate {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border: 1px solid var(--adb-warning);
-  border-radius: 4px;
-  background: rgba(216, 150, 20, 0.12);
-  color: var(--adb-warning);
-}
-</style>

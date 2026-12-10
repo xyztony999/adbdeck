@@ -88,6 +88,8 @@ defineExpose({ scrollToBottom, scrollToTop, measure });
 .vlist {
   overflow-y: auto;
   position: relative;
+  /* 行全部绝对定位 → 列表没有固有宽度：显式 100%，放进横向 flex 容器也不会被压成 0 宽 */
+  width: 100%;
 }
 .vlist__total {
   position: relative;

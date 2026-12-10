@@ -20,6 +20,7 @@ function onTags(value: unknown): void {
     <a-select
       :value="filters.levelMin"
       :options="levelOptions"
+      :placeholder="t.logs.levelMin"
       class="filter__level"
       :disabled="disabled"
       data-testid="filter-level"

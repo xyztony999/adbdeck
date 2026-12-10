@@ -1,20 +1,20 @@
-// 配置存储：客户端设置（单例）/ 连接档案 / 配对记录三份 JSON 文件的读写（IPC 契约 4.5「仓储契约」）。
+// 配置存储：客户端设置（单例）/ 已配对设备两份 JSON 文件的读写（IPC 契约 4.5「仓储契约」）。
 // 不变量 INV-10：写入原子（临时文件 + 重命名）；损坏文件先改名为 .corrupt-<时间戳> 再以默认值重建并附 warning CFG_STORE_CORRUPT。
-// P-03：只持久化用户配置（adb 路径、档案、配对记录、别名），不持久化设备状态。
+// 同一文件的读-改-写串行执行（见 modify）：并发到达的写操作不会拿旧内容互相覆盖。
+// P-03：只持久化用户配置（adb 路径、已配对设备的连接地址与别名），不持久化设备状态。
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { SettingsPatch } from '../../shared/channels';
-import { LOCALES, isOneOf } from '../../shared/codes';
+import { LOCALES, WIRELESS_CONNECTION_MODES, isOneOf } from '../../shared/codes';
 import type { IpcWarning } from '../../shared/result';
-import type { ClientConfig, ConnectionProfile, Pairing, WirelessConnectionMode } from '../../shared/types';
+import type { ClientConfig, PairedDevice, WirelessConnectionMode } from '../../shared/types';
 import { ServiceError, argInvalid, isErrnoCode } from '../errors';
 import { type FsPort, nodeFs, readText } from './fs-port';
 
 export const SETTINGS_FILE = 'settings.json';
-export const PROFILES_FILE = 'profiles.json';
-export const PAIRINGS_FILE = 'pairings.json';
-export const MAX_PROFILES = 200;
-export const MAX_PAIRINGS = 200;
+/** v1.2 起取代 profiles.json / pairings.json（旧文件不再读取、不迁移，IPC-14） */
+export const PAIRED_DEVICES_FILE = 'paired-devices.json';
+export const MAX_PAIRED_DEVICES = 200;
 export const MAX_ALIAS_LENGTH = 32;
 
 export const DEFAULT_SETTINGS: ClientConfig = {
@@ -38,6 +38,16 @@ export interface Loaded<T> {
   warning?: IpcWarning;
 }
 
+/** 已配对设备的写入入参（ipc:pairedDevices.save 载荷）：alias / pairedAt 未传（undefined）时保留原值 */
+export interface PairedDeviceInput {
+  id?: string;
+  alias?: string | null;
+  host: string;
+  port: number;
+  connectionMode: WirelessConnectionMode;
+  pairedAt?: string | null;
+}
+
 const HOST_RE = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
 
 export const isValidHost = (host: unknown): host is string => typeof host === 'string' && host.length <= 253 && HOST_RE.test(host);
@@ -58,6 +68,8 @@ export class ConfigStore {
   private readonly now: () => Date;
   private readonly newId: (prefix: string) => string;
   private readonly log: (message: string) => void;
+  /** 各文件进行中的写队列：同一文件的读-改-写依次执行，后到的基于前一次写完后的内容，不会互相覆盖 */
+  private readonly writes = new Map<string, Promise<unknown>>();
 
   constructor(options: ConfigStoreOptions) {
     this.dir = options.dir;
@@ -65,6 +77,20 @@ export class ConfigStore {
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? ((prefix) => `${prefix}_${randomUUID()}`);
     this.log = options.log ?? (() => undefined);
+  }
+
+  /**
+   * 串行执行同一文件的一次读-改-写。并发到达的写操作各自基于最新内容；
+   * 前一次失败（或被拒绝）不阻塞后一次，后一次也不会拿前一次读到的旧内容去写。
+   */
+  private modify<T>(file: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.writes.get(file) ?? Promise.resolve();
+    const result = previous.then(task, task);
+    this.writes.set(
+      file,
+      result.catch(() => undefined),
+    );
+    return result;
   }
 
   // ---------- 客户端设置 ----------
@@ -77,103 +103,108 @@ export class ConfigStore {
    * patch 语义：只改给出的字段。adbPath 只允许经 ipc:env.setAdbPath 传入（allowAdbPath），ipc:settings.update 拒绝该字段。
    * 写入失败抛 CFG_WRITE_FAILED。
    */
-  async updateSettings(patch: SettingsPatch & { adbPath?: string | null }, options: { allowAdbPath?: boolean } = {}): Promise<ClientConfig> {
-    const current = (await this.getSettings()).data;
-    const next = applySettingsPatch(current, patch, options.allowAdbPath === true);
-    await this.save(SETTINGS_FILE, next);
-    return next;
+  updateSettings(patch: SettingsPatch & { adbPath?: string | null }, options: { allowAdbPath?: boolean } = {}): Promise<ClientConfig> {
+    return this.modify(SETTINGS_FILE, async () => {
+      const current = (await this.getSettings()).data;
+      const next = applySettingsPatch(current, patch, options.allowAdbPath === true);
+      await this.save(SETTINGS_FILE, next);
+      return next;
+    });
   }
 
-  // ---------- 连接档案 ----------
+  // ---------- 已配对设备 ----------
 
-  async listProfiles(): Promise<Loaded<ConnectionProfile[]>> {
-    return this.load(PROFILES_FILE, [], isArray);
+  async listPairedDevices(): Promise<Loaded<PairedDevice[]>> {
+    return this.load(PAIRED_DEVICES_FILE, [], normalizePairedDevices);
   }
 
-  async saveProfile(input: { id?: string; alias: string; host: string; port: number; connectionMode: WirelessConnectionMode }): Promise<ConnectionProfile> {
-    const { data: list } = await this.listProfiles();
-    const alias = typeof input.alias === 'string' ? input.alias.trim() : '';
-    if (!alias || Array.from(alias).length > MAX_ALIAS_LENGTH) {
-      throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', `别名须为 1–${MAX_ALIAS_LENGTH} 个字符`, { field: 'alias' });
-    }
-    if (!isValidHost(input.host) || !isValidPort(input.port) || !isOneOf(['wireless_pairing', 'wireless_tcpip'], input.connectionMode)) {
-      throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', '主机或端口格式不正确', { field: !isValidHost(input.host) ? 'host' : 'port' });
-    }
-    const editing = typeof input.id === 'string' && input.id.length > 0;
-    const index = editing ? list.findIndex((p) => p.id === input.id) : -1;
-    if (editing && index < 0) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '档案已不存在');
-    if (list.some((p, i) => i !== index && p.alias === alias)) {
-      throw new ServiceError('CFG_PROFILE_ALIAS_DUPLICATE', '别名已存在', { field: 'alias' });
-    }
-    if (!editing && list.length >= MAX_PROFILES) {
-      throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', `档案数量已达上限（${MAX_PROFILES}）`, { field: 'alias' });
-    }
-    const profile: ConnectionProfile = {
-      id: editing ? (list[index].id as string) : this.newId('prf'),
-      alias,
-      host: input.host,
-      port: input.port,
-      connectionMode: input.connectionMode,
-      lastConnectedAt: editing ? list[index].lastConnectedAt : null,
-    };
-    const next = editing ? list.map((p, i) => (i === index ? profile : p)) : [...list, profile];
-    await this.save(PROFILES_FILE, next);
-    return profile;
+  /**
+   * 新建或编辑已配对设备（upsert，I-14）：有 id → 更新该条；无 id → 已有同 host:port 的记录则更新它，否则新建。
+   * 记录只写 PairedDevice 的字段：配对端口、配对码、二维码密码永不落盘（INV-13 / P-11）；别名不要求唯一。
+   * 未传 alias / pairedAt 时保留原值。
+   */
+  savePairedDevice(input: PairedDeviceInput): Promise<PairedDevice> {
+    return this.modify(PAIRED_DEVICES_FILE, async () => {
+      const alias = normalizeAlias(input.alias);
+      if (!isValidHost(input.host) || !isValidPort(input.port) || !isOneOf(WIRELESS_CONNECTION_MODES, input.connectionMode)) {
+        const field = !isValidHost(input.host) ? 'host' : !isValidPort(input.port) ? 'port' : 'connectionMode';
+        throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', '主机或端口格式不正确', { field });
+      }
+      const { data: list } = await this.listPairedDevices();
+      const editing = typeof input.id === 'string' && input.id.length > 0;
+      let index = -1;
+      if (editing) {
+        index = list.findIndex((p) => p.id === input.id);
+        if (index < 0) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '已配对设备记录已不存在');
+        // 编辑时把地址改成另一条记录的地址，会让两条记录指向同一处（INV-13：同一 host:port 至多一条）
+        if (list.some((p, i) => i !== index && p.host === input.host && p.port === input.port)) {
+          throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', '这个地址已被另一台已配对设备使用', { field: 'host', reason: 'address_in_use' });
+        }
+      } else {
+        index = list.findIndex((p) => p.host === input.host && p.port === input.port);
+        if (index < 0 && list.length >= MAX_PAIRED_DEVICES) {
+          throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', `已配对设备数量已达上限（${MAX_PAIRED_DEVICES}）`, { field: 'host' });
+        }
+      }
+      const previous = index >= 0 ? list[index] : null;
+      const record: PairedDevice = {
+        id: previous ? previous.id : this.newId('prd'),
+        alias: alias === undefined ? (previous?.alias ?? null) : alias,
+        host: input.host,
+        port: input.port,
+        connectionMode: input.connectionMode,
+        pairedAt: input.pairedAt ?? previous?.pairedAt ?? null,
+        lastConnectedAt: previous?.lastConnectedAt ?? null,
+      };
+      const next = previous ? list.map((p, i) => (i === index ? record : p)) : [...list, record];
+      await this.save(PAIRED_DEVICES_FILE, next);
+      return record;
+    });
   }
 
-  async deleteProfile(id: string): Promise<void> {
-    const { data: list } = await this.listProfiles();
-    const next = list.filter((p) => p.id !== id);
-    if (next.length === list.length) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '档案已不存在');
-    await this.save(PROFILES_FILE, next);
+  /** 已不存在时幂等成功（契约：ipc:pairedDevices.delete 已不存在时不报错）；删除不级联设备、不取消设备侧配对（ADR-006） */
+  deletePairedDevice(id: string): Promise<void> {
+    return this.modify(PAIRED_DEVICES_FILE, async () => {
+      const { data: list } = await this.listPairedDevices();
+      if (!list.some((p) => p.id === id)) return;
+      await this.save(PAIRED_DEVICES_FILE, list.filter((p) => p.id !== id));
+    });
   }
 
-  async touchProfileConnected(id: string): Promise<ConnectionProfile> {
-    const { data: list } = await this.listProfiles();
-    const index = list.findIndex((p) => p.id === id);
-    if (index < 0) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '档案已不存在');
-    const profile: ConnectionProfile = { ...list[index], lastConnectedAt: this.now().toISOString() };
-    await this.save(PROFILES_FILE, list.map((p, i) => (i === index ? profile : p)));
-    return profile;
+  /** 连接已配对设备成功后更新 lastConnectedAt（O-6） */
+  touchPairedDeviceConnected(id: string): Promise<PairedDevice> {
+    return this.modify(PAIRED_DEVICES_FILE, async () => {
+      const { data: list } = await this.listPairedDevices();
+      const index = list.findIndex((p) => p.id === id);
+      if (index < 0) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '已配对设备记录已不存在');
+      const record: PairedDevice = { ...list[index], lastConnectedAt: this.now().toISOString() };
+      await this.save(PAIRED_DEVICES_FILE, list.map((p, i) => (i === index ? record : p)));
+      return record;
+    });
   }
 
-  // ---------- 配对记录 ----------
-
-  async listPairings(): Promise<Loaded<Pairing[]>> {
-    return this.load(PAIRINGS_FILE, [], isArray);
-  }
-
-  async savePairing(input: { host: string; port: number; alias?: string | null }): Promise<Pairing> {
-    if (!isValidHost(input.host) || !isValidPort(input.port)) {
-      throw argInvalid(!isValidHost(input.host) ? 'host' : 'port', '主机或端口格式不正确');
-    }
-    let alias: string | null = null;
-    if (typeof input.alias === 'string' && input.alias.trim().length > 0) {
-      alias = input.alias.trim();
-      if (Array.from(alias).length > MAX_ALIAS_LENGTH) throw argInvalid('alias', `别名不能超过 ${MAX_ALIAS_LENGTH} 个字符`);
-    }
-    const { data: list } = await this.listPairings();
-    if (list.length >= MAX_PAIRINGS) throw argInvalid('host', `配对记录已达上限（${MAX_PAIRINGS}）`);
-    // 同一地址只保留一条记录，重复保存视为更新时间与别名
-    const existing = list.findIndex((p) => p.host === input.host && p.port === input.port);
-    const pairing: Pairing = {
-      id: existing >= 0 ? list[existing].id : this.newId('pai'),
-      host: input.host,
-      port: input.port,
-      alias,
-      pairedAt: this.now().toISOString(),
-    };
-    const next = existing >= 0 ? list.map((p, i) => (i === existing ? pairing : p)) : [...list, pairing];
-    await this.save(PAIRINGS_FILE, next);
-    return pairing;
-  }
-
-  /** 已不存在时幂等成功（契约：CFG_PAIRING_NOT_FOUND 不因重复删除而报错） */
-  async deletePairing(id: string): Promise<void> {
-    const { data: list } = await this.listPairings();
-    const next = list.filter((p) => p.id !== id);
-    if (next.length === list.length) return;
-    await this.save(PAIRINGS_FILE, next);
+  /**
+   * 刷新连接端口的回写（O-6a）。新地址若与另一条记录相同，说明两条记录本来就是同一台设备
+   * （旧记录的端口过期后又被重新配对了一次）：合并为一条以维持「同一 host:port 至多一条」（INV-13）。
+   * 保留被刷新的这条；它没有别名的，沿用另一条的；配对时间 / 上次连接时间取两者中较晚的——被并入那条上的信息不丢。
+   */
+  updatePairedDevicePort(id: string, port: number): Promise<PairedDevice> {
+    return this.modify(PAIRED_DEVICES_FILE, async () => {
+      const { data: list } = await this.listPairedDevices();
+      const index = list.findIndex((p) => p.id === id);
+      if (index < 0) throw new ServiceError('CFG_PROFILE_NOT_FOUND', '已配对设备记录已不存在');
+      const record: PairedDevice = { ...list[index], port };
+      const other = list.find((p, i) => i !== index && p.host === record.host && p.port === port) ?? null;
+      if (other) {
+        if (record.alias === null) record.alias = other.alias;
+        record.pairedAt = latestTime(record.pairedAt, other.pairedAt);
+        record.lastConnectedAt = latestTime(record.lastConnectedAt, other.lastConnectedAt);
+      }
+      const next = list.flatMap((p, i) => (i === index ? [record] : p.id === other?.id ? [] : [p]));
+      if (other) this.log(`[config-store] 刷新端口后合并了同一地址的已配对设备：${record.host}:${port}（${other.id} 并入 ${record.id}）`);
+      await this.save(PAIRED_DEVICES_FILE, next);
+      return record;
+    });
   }
 
   // ---------- 内部 ----------
@@ -227,7 +258,48 @@ export class ConfigStore {
   }
 }
 
-const isArray = (raw: unknown): unknown[] | null => (Array.isArray(raw) ? raw : null);
+/**
+ * 已配对设备清单：只认 PairedDevice 的字段（配对端口、配对码、二维码密码即使被手工写进文件也不会进入内存与响应），
+ * 任一条结构不对即视为文件损坏，按 INV-10 备份后重建。
+ */
+function normalizePairedDevices(raw: unknown): PairedDevice[] | null {
+  if (!Array.isArray(raw)) return null;
+  const list: PairedDevice[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.id !== 'string' || item.id.length === 0) return null;
+    if (typeof item.host !== 'string' || !isValidPort(item.port) || !isOneOf(WIRELESS_CONNECTION_MODES, item.connectionMode)) return null;
+    list.push({
+      id: item.id,
+      alias: typeof item.alias === 'string' ? item.alias : null,
+      host: item.host,
+      port: item.port,
+      connectionMode: item.connectionMode,
+      pairedAt: typeof item.pairedAt === 'string' ? item.pairedAt : null,
+      lastConnectedAt: typeof item.lastConnectedAt === 'string' ? item.lastConnectedAt : null,
+    });
+  }
+  return list;
+}
+
+/** 别名（可空、不要求唯一）：未传 → undefined（保留原值）；字符串去首尾空白，空串存为 null；超过上限 → CFG_PROFILE_VALIDATE_FAILED */
+const normalizeAlias = (alias: string | null | undefined): string | null | undefined => {
+  if (alias === undefined || alias === null) return undefined;
+  const trimmed = alias.trim();
+  if (Array.from(trimmed).length > MAX_ALIAS_LENGTH) {
+    throw new ServiceError('CFG_PROFILE_VALIDATE_FAILED', `别名不能超过 ${MAX_ALIAS_LENGTH} 个字符`, { field: 'alias' });
+  }
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const timeOf = (iso: string | null): number => (iso === null || Number.isNaN(Date.parse(iso)) ? Number.NaN : Date.parse(iso));
+
+/** 两个时间（ISO）里较晚的一个；都空或都无法解析 → null */
+const latestTime = (a: string | null, b: string | null): string | null => {
+  const ta = timeOf(a);
+  const tb = timeOf(b);
+  if (Number.isNaN(ta)) return Number.isNaN(tb) ? null : b;
+  return Number.isNaN(tb) || ta >= tb ? a : b;
+};
 
 function normalizeSettings(raw: unknown): ClientConfig | null {
   if (!isRecord(raw)) return null;

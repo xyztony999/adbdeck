@@ -1,22 +1,79 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { REQUEST_CHANNELS, type EventChannel, type IpcEventMap, type RequestChannel } from '../src/shared/channels';
+import { EVENT_CHANNELS, REQUEST_CHANNELS, type EventChannel, type IpcEventMap, type RequestChannel } from '../src/shared/channels';
 import type { CommandRecord } from '../src/shared/types';
 import type { AdbCore } from '../src/main/adb-core';
 import { createIpcHandlers } from '../src/main/ipc';
 import type { Broadcast, HostPort, IpcDeps } from '../src/main/ipc';
 import { ActivityBus } from '../src/main/services/activity-bus';
-import { ConfigStore } from '../src/main/services/config-store';
+import { ConfigStore, PAIRED_DEVICES_FILE } from '../src/main/services/config-store';
+import { DiscoveryRegistry } from '../src/main/services/discovery-registry';
 import { HubServer } from '../src/main/services/hub-server';
 import { McpRegistrar } from '../src/main/services/mcp-registrar';
 import { SessionRegistry } from '../src/main/services/session-registry';
 
-// EC-05：handler 测试用 fake 核心（不触碰 adb / 真实设备）与临时目录
+// EC-05：handler 测试用 fake 核心（不触碰 adb / 真实设备 / 网络）与临时目录（不写真实用户目录）
 type Calls = Array<{ channel: EventChannel; payload: unknown }>;
 
 const coreError = (code: string, message = code) => Object.assign(new Error(message), { code });
+
+/** 契约 5.1 的通道清单（{ws.api}/device-console-ipc.md v1.5：请求 49、广播 8，顺序照抄）。
+ *  这里不引用 src/shared/channels.ts：代码里的清单与注册表一起漂移时，要在这份契约副本上变红。 */
+const CONTRACT_REQUEST_CHANNELS = [
+  'ipc:env.detect',
+  'ipc:env.setAdbPath',
+  'ipc:settings.get',
+  'ipc:settings.update',
+  'ipc:app.info',
+  'ipc:devices.list',
+  'ipc:devices.detail',
+  'ipc:devices.select',
+  'ipc:devices.connect',
+  'ipc:devices.disconnect',
+  'ipc:devices.tcpip',
+  'ipc:devices.usb',
+  'ipc:pair.start',
+  'ipc:pair.prepare',
+  'ipc:wireless.discover',
+  'ipc:wireless.discoverCancel',
+  'ipc:pairedDevices.list',
+  'ipc:pairedDevices.save',
+  'ipc:pairedDevices.delete',
+  'ipc:pairedDevices.refreshPort',
+  'ipc:pairedDevices.connect',
+  'ipc:screen.capture',
+  'ipc:screen.save',
+  'ipc:input.tap',
+  'ipc:input.swipe',
+  'ipc:input.text',
+  'ipc:input.key',
+  'ipc:apps.list',
+  'ipc:apps.install',
+  'ipc:apps.uninstall',
+  'ipc:apps.start',
+  'ipc:apps.stop',
+  'ipc:apps.label',
+  'ipc:files.list',
+  'ipc:files.push',
+  'ipc:files.pull',
+  'ipc:shell.run',
+  'ipc:shell.cancel',
+  'ipc:logcat.start',
+  'ipc:logcat.updateFilters',
+  'ipc:logcat.stop',
+  'ipc:mcp.status',
+  'ipc:mcp.register',
+  'ipc:mcp.export',
+  'ipc:hub.status',
+  'ipc:dialog.openFile',
+  'ipc:dialog.openDirectory',
+  'ipc:dialog.saveFile',
+  'ipc:clipboard.write',
+];
+/** 契约 4.4.3 的广播通道清单 */
+const CONTRACT_EVENT_CHANNELS = ['ipc:event.env', 'ipc:event.devices', 'ipc:event.pairing', 'ipc:event.activity', 'ipc:event.command', 'ipc:event.logcat', 'ipc:event.transfer', 'ipc:event.hub'];
 
 /** fake 核心：叶子为 vi.fn，类型放宽以便断言调用次数与覆盖实现 */
 type FakeCore = Record<string, any>;
@@ -41,9 +98,11 @@ const makeCore = (): FakeCore => {
       usb: vi.fn(async () => ({ ok: true as const, serial: 'x' })),
     },
     pair: { start: vi.fn(async () => ({ status: 'paired' as const, host: 'h', port: 1 })) },
+    wireless: { discover: vi.fn(async () => ({ services: [], unavailable: false, scannedMs: 5000 })) },
     screen: { capture: vi.fn(async () => shot) },
     input: { tap: vi.fn(async () => inputEvent), swipe: vi.fn(async () => ({ ...inputEvent, type: 'swipe' as const })), text: vi.fn(async () => ({ ...inputEvent, type: 'text' as const, args: { length: 3 } })), key: vi.fn(async () => ({ ...inputEvent, type: 'keyevent' as const })) },
     apps: {
+      label: vi.fn(async () => ({ package: 'com.x', name: '显示名' })),
       list: vi.fn(async () => ({ items: [], partial: false })),
       install: vi.fn(async () => appOp),
       uninstall: vi.fn(async () => ({ ...appOp, action: 'uninstall' as const })),
@@ -129,9 +188,11 @@ const setup = (coreOverrides: Record<string, unknown> = {}, extra: Partial<IpcDe
     registrar,
     hub,
     sessions: new SessionRegistry(),
+    discoveries: new DiscoveryRegistry(),
     broadcast,
     host,
     appInfo: () => ({ version: '0.1.0', coreVersion: '0.1.0', nodeVersion: '22', electron: '45', platform: 'win32' }),
+    hostname: () => 'DESKTOP-TEST',
     rebuildCore: vi.fn(async (adbPath: string | null) => ({ ok: true as const, path: adbPath, version: 'v', source: 'manual' as const, error: null })),
     isRegularFile: vi.fn(async (p: string) => p === 'C:/adb.exe'),
     writeFile: vi.fn(async () => undefined),
@@ -144,10 +205,21 @@ const setup = (coreOverrides: Record<string, unknown> = {}, extra: Partial<IpcDe
 };
 
 describe('IPC 注册表 · 与契约一致（EC-02）', () => {
-  it('47 个请求通道全部有 handler，且没有契约外通道', () => {
+  it('shared/channels 与契约 5.1 逐条一致：请求 49（顺序照抄）、广播 8', () => {
+    expect([...REQUEST_CHANNELS]).toEqual(CONTRACT_REQUEST_CHANNELS);
+    expect(REQUEST_CHANNELS).toHaveLength(49);
+    expect([...EVENT_CHANNELS]).toEqual(CONTRACT_EVENT_CHANNELS);
+    expect(EVENT_CHANNELS).toHaveLength(8);
+    // v1.2 退役的 7 个通道不在清单里
+    for (const gone of ['ipc:pairings.list', 'ipc:pairings.save', 'ipc:pairings.delete', 'ipc:profiles.list', 'ipc:profiles.save', 'ipc:profiles.delete', 'ipc:profiles.connect']) {
+      expect(REQUEST_CHANNELS).not.toContain(gone);
+    }
+  });
+
+  it('49 个请求通道全部有 handler，且没有契约外通道', () => {
     const { handlers } = setup();
-    expect([...handlers.keys()].sort()).toEqual([...REQUEST_CHANNELS].sort());
-    expect(handlers.size).toBe(47);
+    expect([...handlers.keys()].sort()).toEqual([...CONTRACT_REQUEST_CHANNELS].sort());
+    expect(handlers.size).toBe(49);
   });
 
   it('CoreError 原样映射为 error.code / message / details；未知异常归 SYS_INTERNAL_ERROR', async () => {
@@ -221,6 +293,20 @@ describe('IPC · 设备与配对', () => {
     expect(core.devices.detail).toHaveBeenCalledWith('ABC123');
   });
 
+  it('detail：属性的中文名与分组由核心标注，响应原样透传（v1.4 契约 4.4.2 / IPC-15：桌面端不另行标注、不重排）', async () => {
+    const properties = [
+      { key: 'ro.product.model', value: 'Pixel 8', label: '型号', group: 'product' },
+      { key: 'ro.build.version.release', value: '14', label: 'Android 版本', group: 'build' },
+      { key: 'ro.build.date', value: 'd', group: 'build' },
+      { key: 'DEVICE_PROVISIONED', value: '1', group: 'other' },
+    ];
+    const base = makeCore();
+    const summary = { model: 'Pixel 8', brand: 'google', androidVersion: '14', sdkLevel: '34', resolution: null };
+    base.devices.detail = vi.fn(async () => ({ serial: 'ABC123', summary, properties }));
+    const { call } = setup({ devices: { ...base.devices, detail: base.devices.detail } });
+    expect(await call('ipc:devices.detail', { serial: 'ABC123' })).toEqual({ ok: true, data: { serial: 'ABC123', summary, properties } });
+  });
+
   it('select：rememberLastDevice=true 写 lastSerial；false 不写；null 清除', async () => {
     const { call, deps } = setup();
     expect(await call('ipc:devices.select', { serial: 'ABC' })).toEqual({ ok: true, data: { serial: 'ABC' } });
@@ -279,40 +365,287 @@ describe('IPC · 设备与配对', () => {
   });
 });
 
-describe('IPC · 配对记录与连接档案', () => {
-  it('CRUD 经配置存储；warning 透传', async () => {
-    const { call, deps } = setup();
-    const p = await call('ipc:pairings.save', { host: '192.168.1.8', port: 38001, alias: '客厅' });
-    expect(p.data).toMatchObject({ host: '192.168.1.8', alias: '客厅', pairedAt: '2026-12-01T10:00:00.000Z' });
-    expect((await call('ipc:pairings.list')).data).toHaveLength(1);
-    expect(await call('ipc:pairings.delete', { id: p.data.id })).toEqual({ ok: true, data: undefined });
-    expect((await call('ipc:pairings.list')).data).toHaveLength(0);
-    const prof = await call('ipc:profiles.save', { alias: '手机', host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing' });
-    expect(prof.data.id.startsWith('prf_')).toBe(true);
-    expect(await call('ipc:profiles.save', { alias: 'x', host: 'h', port: 1, connectionMode: 'usb' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID' } });
-    expect(await call('ipc:profiles.save', { alias: '手机', host: 'h', port: 1, connectionMode: 'wireless_tcpip' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_ALIAS_DUPLICATE' } });
-    expect((await call('ipc:profiles.list')).data).toHaveLength(1);
-    expect((await deps.config.listProfiles()).warning).toBeUndefined();
+describe('IPC · 无线服务发现与二维码材料（C-02-03 / I-15 / I-16）', () => {
+  it('pair.prepare：名称 = 主机名 ASCII 安全化（≤ 32，不含字母或数字时取 adbdeck）、密码 6 位数字、uri 按契约拼装；不落盘、不广播', async () => {
+    const r = await setup({}, { hostname: () => 'Zhang-PC' }).call('ipc:pair.prepare');
+    expect(r.ok).toBe(true);
+    expect(r.data.name).toBe('Zhang-PC');
+    expect(r.data.password).toMatch(/^\d{6}$/);
+    expect(r.data.uri).toBe(`WIFI:T:ADB;S:Zhang-PC;P:${r.data.password};;`);
+    // Windows 主机名常含中文：非 ASCII 字符逐个替换为 -（S: 段不做转义）；「张三的-PC」→「----PC」
+    const cn = await setup({}, { hostname: () => '张三的-PC' }).call('ipc:pair.prepare');
+    expect(cn.data.name).toBe('----PC');
+    expect(cn.data.uri).toContain('S:----PC;');
+    // 纯中文主机名安全化后只剩 -：不含任何字母 / 数字，同样取 adbdeck
+    expect((await setup({}, { hostname: () => '张三的电脑' }).call('ipc:pair.prepare')).data.name).toBe('adbdeck');
+    // 超长截断到 32；主机名取不到 → adbdeck
+    expect((await setup({}, { hostname: () => `a${'b'.repeat(40)}` }).call('ipc:pair.prepare')).data.name).toHaveLength(32);
+    const none = await setup({}, { hostname: () => '' }).call('ipc:pair.prepare');
+    expect(none.data).toMatchObject({ name: 'adbdeck' });
+    expect(none.data.uri).toBe(`WIFI:T:ADB;S:adbdeck;P:${none.data.password};;`);
+    // 不落盘（配置目录里没有任何含密码的文件）、不广播
+    for (const name of readdirSync(configDir)) {
+      expect(readFileSync(join(configDir, name), 'utf8')).not.toMatch(/\d{6}|WIFI:/);
+    }
+    expect(events('ipc:event.pairing')).toHaveLength(0);
   });
 
-  it('profiles.connect：成功更新 lastConnectedAt；失败不更新并透传错误码', async () => {
+  it('wireless.discover：按载荷调核心；开始时广播一次进度（二维码等待 → waiting / qr，其余 → discovering）；结束不广播', async () => {
     const { call, core } = setup();
-    const prof = (await call('ipc:profiles.save', { alias: '手机', host: '192.168.1.8', port: 5555, connectionMode: 'wireless_tcpip' })).data;
-    const r = await call('ipc:profiles.connect', { id: prof.id });
-    expect(r.ok).toBe(true);
-    expect(r.data.profile.lastConnectedAt).toBe('2026-12-01T10:00:00.000Z');
-    expect(r.data.result.state).toBe('device');
+    const waiting = await call('ipc:wireless.discover', { id: 'w1', services: ['pairing'], mode: 'first', timeoutMs: 120000 });
+    expect(waiting).toEqual({ ok: true, data: { services: [], unavailable: false, scannedMs: 5000 } });
+    expect(core.wireless.discover).toHaveBeenCalledTimes(1);
+    expect(core.wireless.discover.mock.calls[0][0]).toMatchObject({ services: ['pairing'], timeoutMs: 120000, mode: 'first' });
+    expect(core.wireless.discover.mock.calls[0][0].signal).toBeInstanceOf(AbortSignal);
+    expect(events('ipc:event.pairing')).toEqual([{ state: 'waiting', method: 'qr' }]);
+    calls.length = 0;
+    await call('ipc:wireless.discover', { id: 'w2' });
+    expect(core.wireless.discover.mock.calls[1][0]).toMatchObject({ services: ['pairing', 'connect'], timeoutMs: 5000, mode: 'window' });
+    expect(events('ipc:event.pairing')).toEqual([{ state: 'discovering' }]);
+    // 只找配对服务但不是首个即返回（window）→ 不算二维码等待
+    calls.length = 0;
+    await call('ipc:wireless.discover', { id: 'w3', services: ['pairing'] });
+    expect(events('ipc:event.pairing')).toEqual([{ state: 'discovering' }]);
+    calls.length = 0;
+    await call('ipc:wireless.discover', { id: 'w4', services: ['connect'] });
+    expect(events('ipc:event.pairing')).toEqual([{ state: 'discovering' }]);
+  });
+
+  it('wireless.discover：参数非法 → SYS_ARG_INVALID（不调核心、不广播）；环境不可用以 unavailable 表达而不是失败（INV-14）', async () => {
+    const { call, core } = setup();
+    const bad = [
+      { services: ['connect'] },
+      { id: 'x', services: [] },
+      { id: 'x', services: ['nope'] },
+      { id: 'x', services: 'connect' },
+      { id: 'x', timeoutMs: 0 },
+      { id: 'x', timeoutMs: 120001 },
+      { id: 'x', timeoutMs: 1.5 },
+      { id: 'x', mode: 'any' },
+    ];
+    for (const payload of bad) {
+      expect(await call('ipc:wireless.discover', payload)).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID' } });
+    }
+    expect(core.wireless.discover).not.toHaveBeenCalled();
+    expect(events('ipc:event.pairing')).toHaveLength(0);
+    core.wireless.discover = vi.fn(async () => ({ services: [], unavailable: true, scannedMs: 0 }));
+    const down = await setup({ wireless: core.wireless }).call('ipc:wireless.discover', { id: 'w5' });
+    expect(down).toEqual({ ok: true, data: { services: [], unavailable: true, scannedMs: 0 } });
+  });
+
+  it('wireless.discoverCancel：让进行中的发现 abort（核心以已发现的部分 resolve）；无匹配时 cancelled=false（幂等）', async () => {
+    const core = makeCore();
+    let signal: AbortSignal | undefined;
+    core.wireless.discover = vi.fn(
+      (a: { signal?: AbortSignal }) =>
+        new Promise((resolve) => {
+          signal = a.signal;
+          signal?.addEventListener('abort', () => resolve({ services: [{ name: 'adb-1', serviceType: 'pairing', host: '192.168.1.8', port: 38001 }], unavailable: false, scannedMs: 100 }));
+        }),
+    );
+    const { call } = setup({ wireless: core.wireless });
+    const running = call('ipc:wireless.discover', { id: 'wait-1', services: ['pairing'], mode: 'first', timeoutMs: 120000 });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await call('ipc:wireless.discoverCancel', { id: 'nope' })).toEqual({ ok: true, data: { cancelled: false } });
+    expect(await call('ipc:wireless.discoverCancel', { id: 'wait-1' })).toEqual({ ok: true, data: { cancelled: true } });
+    expect(signal?.aborted).toBe(true);
+    expect((await running).ok).toBe(true);
+    // 发现已结束：再取消返回 false
+    expect(await call('ipc:wireless.discoverCancel', { id: 'wait-1' })).toEqual({ ok: true, data: { cancelled: false } });
+    expect(await call('ipc:wireless.discoverCancel', {})).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'id' } } });
+  });
+});
+
+describe('DiscoveryRegistry · 进行中的发现登记', () => {
+  it('同一 id 再 start 取消旧的；finish 只注销自己那次；cancelAll 取消全部', () => {
+    const reg = new DiscoveryRegistry();
+    const first = reg.start('a');
+    const second = reg.start('a');
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+    const other = reg.start('b');
+    // 旧调用的 finish 不误删取代它的那次
+    reg.finish('a', first);
+    expect(reg.cancel('a')).toBe(true);
+    expect(second.signal.aborted).toBe(true);
+    expect(reg.cancel('a')).toBe(false);
+    expect(reg.cancelAll()).toBe(1);
+    expect(other.signal.aborted).toBe(true);
+    expect(reg.cancelAll()).toBe(0);
+  });
+});
+
+describe('IPC · 已配对设备（D-02-01 / D-02-02）', () => {
+  const saveOne = (call: <C extends RequestChannel>(c: C, p?: unknown) => Promise<any>, extra: Record<string, unknown> = {}) =>
+    call('ipc:pairedDevices.save', { alias: '手机', host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing', ...extra });
+
+  it('list：online 按 adb 当前列表实时计算，按上次连接倒序（null 在后）；adb 不可用不失败', async () => {
+    const { call, deps, core } = setup();
+    const a = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 5555, connectionMode: 'wireless_tcpip' })).data;
+    const b = (await call('ipc:pairedDevices.save', { host: '192.168.1.9', port: 5555, connectionMode: 'wireless_pairing' })).data;
+    const c = (await call('ipc:pairedDevices.save', { host: '192.168.1.10', port: 5555, connectionMode: 'wireless_pairing' })).data;
+    await deps.config.touchPairedDeviceConnected(b.id);
+    expect((await call('ipc:pairedDevices.list')).data.map((p: { id: string; online: boolean }) => [p.id, p.online])).toEqual([
+      [b.id, false],
+      [a.id, false],
+      [c.id, false],
+    ]);
+    // 在线 = host:port 等于某 state=device 的 tcp 设备的 serial
+    core.devices.list = vi.fn(async () => [
+      { serial: '192.168.1.8:5555', state: 'device', transport: 'tcp', connectionMode: 'wireless_tcpip', model: 'Pixel 8', product: 'akita' },
+      { serial: '192.168.1.9:5555', state: 'offline', transport: 'tcp', connectionMode: 'wireless_pairing', model: '', product: '' },
+    ]);
+    const online = await setup({ devices: { ...core.devices, list: core.devices.list } }).call('ipc:pairedDevices.list');
+    expect(online.data.find((p: { id: string }) => p.id === a.id).online).toBe(true);
+    expect(online.data.find((p: { id: string }) => p.id === b.id).online).toBe(false);
+    // adb 不可用（读不到设备列表）：不失败，全部按离线返回
+    core.devices.list = vi.fn(async () => {
+      throw coreError('ADB_ENV_NOT_FOUND');
+    });
+    const noAdb = await setup({ devices: { ...core.devices, list: core.devices.list } }).call('ipc:pairedDevices.list');
+    expect(noAdb.ok).toBe(true);
+    expect(noAdb.data.every((p: { online: boolean }) => p.online === false)).toBe(true);
+  });
+
+  it('save：upsert（无 id 且已有同 host:port → 更新它）；未传 alias / pairedAt 保留原值；只存连接地址（INV-13）', async () => {
+    const { call } = setup();
+    const first = (await saveOne(call, { pairedAt: '2026-12-01T09:00:00.000Z' })).data;
+    expect(first.id.startsWith('prd_')).toBe(true);
+    expect(first).toEqual({ id: first.id, alias: '手机', host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing', pairedAt: '2026-12-01T09:00:00.000Z', lastConnectedAt: null });
+    // 自动保存：同一地址再存一次（不带别名）→ 更新同一条，别名与配对时间保留
+    expect((await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing' })).data).toEqual(first);
+    expect((await call('ipc:pairedDevices.list')).data).toHaveLength(1);
+    // 编辑：带 id 更新该条
+    expect((await saveOne(call, { id: first.id, alias: '客厅手机', port: 5556 })).data).toMatchObject({ id: first.id, alias: '客厅手机', port: 5556, pairedAt: '2026-12-01T09:00:00.000Z' });
+    // 别名可重复；另一地址 = 另一条
+    const second = (await saveOne(call, { host: '192.168.1.9' })).data;
+    expect(second.alias).toBe('手机');
+    expect((await call('ipc:pairedDevices.list')).data).toHaveLength(2);
+    expect(await saveOne(call, { id: 'prd_missing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_NOT_FOUND' } });
+    // 文件里只有连接地址：配对端口 / 配对码 / 二维码密码即使混进载荷也不落盘
+    expect(readFileSync(join(configDir, PAIRED_DEVICES_FILE), 'utf8')).not.toMatch(/code|password|pairPort|123456|38001/i);
+    expect(JSON.parse(readFileSync(join(configDir, PAIRED_DEVICES_FILE), 'utf8'))[0]).toEqual({ ...first, port: 5556, alias: '客厅手机' });
+  });
+
+  it('save：载荷缺字段 / 类型错 → SYS_ARG_INVALID；host / port / connectionMode / alias 取值非法 → CFG_PROFILE_VALIDATE_FAILED（字段级）', async () => {
+    const { call } = setup();
+    // 结构问题（缺字段、类型不对）→ SYS_ARG_INVALID
+    expect(await call('ipc:pairedDevices.save', { port: 5555, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'host' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'port' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: '5555', connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'port' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 5555, alias: 3, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'alias' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 5555 })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'connectionMode' } } });
+    // 取值非法 → CFG_PROFILE_VALIDATE_FAILED（契约 4.4.2：host / port / connectionMode 同一类错误码）
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 70000, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'port' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 0, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'port' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 5555, connectionMode: 'usb' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'connectionMode' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'not a host', port: 5555, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'host' } } });
+    expect(await call('ipc:pairedDevices.save', { host: '', port: 5555, connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'host' } } });
+    expect(await call('ipc:pairedDevices.save', { host: 'h', port: 5555, alias: 'x'.repeat(33), connectionMode: 'wireless_pairing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_VALIDATE_FAILED', details: { field: 'alias' } } });
+    expect((await call('ipc:pairedDevices.list')).data).toHaveLength(0);
+  });
+
+  it('delete：只删记录（不动设备）；已不存在时幂等成功', async () => {
+    const { call, core } = setup();
+    const saved = (await saveOne(call)).data;
+    expect(await call('ipc:pairedDevices.delete', { id: saved.id })).toEqual({ ok: true, data: undefined });
+    expect(await call('ipc:pairedDevices.delete', { id: saved.id })).toEqual({ ok: true, data: undefined });
+    expect(core.devices.disconnect).not.toHaveBeenCalled();
+    expect((await call('ipc:pairedDevices.list')).data).toHaveLength(0);
+    expect(events('ipc:event.pairing')).toHaveLength(0);
+  });
+
+  it('refreshPort：取 host 相同的首个连接服务回写 port；发现不到 / 不可用 → updated=false 不报错；记录不存在 → CFG_PROFILE_NOT_FOUND', async () => {
+    const core = makeCore();
+    core.wireless.discover = vi.fn(async () => ({
+      services: [
+        { name: 'adb-other', serviceType: 'connect', host: '192.168.1.50', port: 40000 },
+        { name: 'adb-1', serviceType: 'connect', host: '192.168.1.8', port: 37123 },
+        { name: 'adb-1b', serviceType: 'connect', host: '192.168.1.8', port: 37124 },
+      ],
+      unavailable: false,
+      scannedMs: 5000,
+    }));
+    const { call, deps } = setup({ wireless: core.wireless });
+    const saved = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing' })).data;
+    calls.length = 0;
+    const r = await call('ipc:pairedDevices.refreshPort', { id: saved.id });
+    expect(r.data).toMatchObject({ updated: true, port: 37123, unavailable: false, device: { id: saved.id, host: '192.168.1.8', port: 37123, online: false } });
+    expect(core.wireless.discover).toHaveBeenCalledWith({ services: ['connect'], timeoutMs: 5000 });
+    expect(events('ipc:event.pairing')).toEqual([{ state: 'discovering', host: '192.168.1.8', port: 5555 }]);
+    expect((await deps.config.listPairedDevices()).data[0].port).toBe(37123);
+    // 发现不到：不报错，端口保持原值
+    core.wireless.discover = vi.fn(async () => ({ services: [], unavailable: false, scannedMs: 5000 }));
+    const none = setup({ wireless: core.wireless });
+    expect((await none.call('ipc:pairedDevices.refreshPort', { id: saved.id })).data).toMatchObject({ updated: false, port: 37123, unavailable: false });
+    // 环境不可用（防火墙 / 无网络）：同样不算失败
+    core.wireless.discover = vi.fn(async () => ({ services: [], unavailable: true, scannedMs: 0 }));
+    const down = setup({ wireless: core.wireless });
+    expect((await down.call('ipc:pairedDevices.refreshPort', { id: saved.id })).data).toMatchObject({ updated: false, unavailable: true });
+    // 发现意外抛出：按不可用处理并记日志，刷新端口不因发现而失败（INV-14）
+    core.wireless.discover = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    const thrown = setup({ wireless: core.wireless }, { log: vi.fn() });
+    expect((await thrown.call('ipc:pairedDevices.refreshPort', { id: saved.id })).data).toMatchObject({ updated: false, unavailable: true });
+    expect(thrown.deps.log).toHaveBeenCalled();
+    expect(await call('ipc:pairedDevices.refreshPort', { id: 'prd_missing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_NOT_FOUND' } });
+  });
+
+  it('refreshPort：发现到的新端口与另一条记录相同时合并为一条（INV-13）；响应里是被刷新的那条（带上被并入记录的别名）', async () => {
+    const core = makeCore();
+    core.wireless.discover = vi.fn(async () => ({ services: [{ name: 'adb-1', serviceType: 'connect', host: '192.168.1.8', port: 39000 }], unavailable: false, scannedMs: 5000 }));
+    const { call, deps } = setup({ wireless: core.wireless });
+    // 同一台手机重新配对后在新的连接端口留下第二条记录
+    const stale = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 38000, connectionMode: 'wireless_pairing' })).data;
+    const fresh = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 39000, connectionMode: 'wireless_pairing', alias: '新记录' })).data;
+    const r = await call('ipc:pairedDevices.refreshPort', { id: stale.id });
+    expect(r.data).toMatchObject({ updated: true, port: 39000, device: { id: stale.id, alias: '新记录', host: '192.168.1.8', port: 39000 } });
+    expect((await deps.config.listPairedDevices()).data.map((p: { id: string }) => p.id)).toEqual([stale.id]);
+    expect(fresh.id).not.toBe(stale.id);
+  });
+
+  it('connect：离线 → core.devices.connect；成功更新 lastConnectedAt，失败不更新、错误码透传', async () => {
+    const { call, deps, core } = setup();
+    const saved = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing' })).data;
+    calls.length = 0;
+    const r = await call('ipc:pairedDevices.connect', { id: saved.id });
+    expect(r.data.result).toMatchObject({ ok: true, serial: '192.168.1.8:5555', host: '192.168.1.8', port: 5555, state: 'device' });
+    expect(r.data.device).toMatchObject({ id: saved.id, lastConnectedAt: '2026-12-01T10:00:00.000Z' });
+    expect(core.devices.connect).toHaveBeenCalledWith({ host: '192.168.1.8', port: 5555 });
+    // 广播同 ipc:devices.connect
     expect(events('ipc:event.pairing').map((p) => p.state)).toEqual(['connecting']);
-    expect(await call('ipc:profiles.connect', { id: 'prf_missing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_NOT_FOUND' } });
+    expect((await deps.config.listPairedDevices()).data[0].lastConnectedAt).toBe('2026-12-01T10:00:00.000Z');
     core.devices.connect = vi.fn(async () => {
       throw coreError('DEV_CONNECT_TIMEOUT');
     });
     const bad = setup({ devices: { ...core.devices, connect: core.devices.connect } });
-    const r2 = await bad.call('ipc:profiles.connect', { id: prof.id });
-    expect(r2).toMatchObject({ ok: false, error: { code: 'DEV_CONNECT_TIMEOUT' } });
-    expect((await bad.deps.config.listProfiles()).data[0].lastConnectedAt).toBe('2026-12-01T10:00:00.000Z');
-    expect(await bad.call('ipc:profiles.delete', { id: prof.id })).toEqual({ ok: true, data: undefined });
-    expect(await bad.call('ipc:profiles.delete', { id: prof.id })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_NOT_FOUND' } });
+    calls.length = 0;
+    expect(await bad.call('ipc:pairedDevices.connect', { id: saved.id })).toMatchObject({ ok: false, error: { code: 'DEV_CONNECT_TIMEOUT' } });
+    expect(events('ipc:event.pairing').map((p) => p.state)).toEqual(['connecting', 'failed']);
+    expect((await bad.deps.config.listPairedDevices()).data[0].lastConnectedAt).toBe('2026-12-01T10:00:00.000Z');
+    expect(await call('ipc:pairedDevices.connect', { id: 'prd_missing' })).toMatchObject({ ok: false, error: { code: 'CFG_PROFILE_NOT_FOUND' } });
+  });
+
+  it('connect：host:port 已是在线 tcp 设备 → 不发 adb 命令，直接返回 state=device', async () => {
+    const core = makeCore();
+    core.devices.list = vi.fn(async () => [{ serial: '192.168.1.8:5555', state: 'device', transport: 'tcp', connectionMode: 'wireless_tcpip', model: 'Pixel 8', product: 'akita' }]);
+    const { call, core: fake } = setup({ devices: core.devices });
+    const saved = (await call('ipc:pairedDevices.save', { host: '192.168.1.8', port: 5555, connectionMode: 'wireless_pairing' })).data;
+    calls.length = 0;
+    const r = await call('ipc:pairedDevices.connect', { id: saved.id });
+    expect(r.data).toEqual({
+      result: { ok: true, serial: '192.168.1.8:5555', host: '192.168.1.8', port: 5555, state: 'device' },
+      device: { ...saved, online: true },
+    });
+    expect(fake.devices.connect).not.toHaveBeenCalled();
+    expect(events('ipc:event.pairing')).toHaveLength(0);
+    // 同地址但 state ≠ device 的设备不算在线 → 仍然发 adb connect
+    core.devices.list = vi.fn(async () => [{ serial: '192.168.1.8:5555', state: 'offline', transport: 'tcp', connectionMode: 'wireless_pairing', model: '', product: '' }]);
+    const offline = setup({ devices: core.devices });
+    calls.length = 0;
+    await offline.call('ipc:pairedDevices.connect', { id: saved.id });
+    expect(offline.core.devices.connect).toHaveBeenCalledWith({ host: '192.168.1.8', port: 5555 });
   });
 });
 
@@ -379,6 +712,21 @@ describe('IPC · 应用', () => {
     expect(core.apps.start).toHaveBeenLastCalledWith({ serial: 'ABC', pkg: 'p' });
     await call('ipc:apps.stop', { serial: 'ABC', pkg: 'p' });
     expect(core.apps.stop).toHaveBeenCalledWith({ serial: 'ABC', pkg: 'p' });
+  });
+
+  it('label 原样透传 core.apps.label（IPC-16：主进程不解析不缓存），CoreError 归一为信封错误', async () => {
+    const { call, core } = setup();
+    const r = await call('ipc:apps.label', { serial: 'ABC', pkg: 'com.x' });
+    expect(r).toEqual({ ok: true, data: { package: 'com.x', name: '显示名' } });
+    expect(core.apps.label).toHaveBeenCalledWith({ serial: 'ABC', pkg: 'com.x' });
+
+    core.apps.label = vi.fn(async () => {
+      throw coreError('APP_LABEL_PARSE_FAILED', '解析不出 label');
+    });
+    const bad = setup({ apps: { ...core.apps, label: core.apps.label } });
+    expect(await bad.call('ipc:apps.label', { serial: 'ABC', pkg: 'com.x' })).toEqual({ ok: false, error: { code: 'APP_LABEL_PARSE_FAILED', message: '解析不出 label' } });
+    expect(await bad.call('ipc:apps.label', {})).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'serial' } } });
+    expect(await bad.call('ipc:apps.label', { serial: 'ABC' })).toMatchObject({ ok: false, error: { code: 'SYS_ARG_INVALID', details: { field: 'pkg' } } });
   });
 });
 
