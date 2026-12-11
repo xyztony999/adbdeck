@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: restore client (populates the NuGet cache)
+        run: dotnet restore apps/winui/WinClient.Tests/WinClient.Tests.csproj -p:Platform=x64
       - name: restore Windows App SDK runtime (unpackaged test host bootstrap needs DDLM)
         run: |
           $pkg = Get-ChildItem "$env:USERPROFILE\.nuget\packages\microsoft.windowsappsdk" | Sort-Object Name -Descending | Select-Object -First 1
