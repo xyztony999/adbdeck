@@ -30,10 +30,24 @@ export interface DeviceFields {
   state?: DeviceStateCode;
   model?: string;
   product?: string;
+  /** mDNS 自动连接传输解析到的 ip:port（见 isMdnsServiceSerial） */
+  address?: string;
 }
 
+/**
+ * mDNS 自动连接传输的序列号 = 服务的实例名.类型（`adb-<序列号>-<随机后缀>._adb-tls-connect._tcp`，TLS 配对连接；
+ * `._adb._tcp` 为旧式）。adb 服务自己发现并连接，设备以这一长串服务名出现在 `adb devices -l` 里（真机实测）。
+ * 这种传输按无线计；界面以 Device.address（解析到的 ip:port）代替 serial 展示，操作仍用 serial。
+ */
+export function isMdnsServiceSerial(serial: string): boolean {
+  return /\._adb(-tls-connect)?\._tcp\.?$/.test(serial);
+}
+
+/** 服务名去掉类型与结尾的点 → 实例名（`adb-<序列号>-<随机后缀>`） */
+const mdnsInstanceOf = (serial: string): string => serial.replace(/\._adb.*$/, '').replace(/\.+$/, '');
+
 export function transportOf(serial: string): DeviceTransportCode {
-  return serial.includes(':') ? 'tcp' : 'usb';
+  return serial.includes(':') || isMdnsServiceSerial(serial) ? 'tcp' : 'usb';
 }
 
 /** 由 serial 等信息组装设备（tcp 设备未命中记录时 connectionMode 默认 wireless_tcpip，D2-10） */
@@ -46,16 +60,146 @@ export function makeDevice(fields: DeviceFields): Device {
     connectionMode: transport === 'usb' ? 'usb' : 'wireless_tcpip',
     model: fields.model ?? '',
     product: fields.product ?? '',
+    ...(fields.address ? { address: fields.address } : {}),
   };
 }
 
-/** 连接方式值对象：tcp 设备的 host / port 取自 serial */
-export function connectionModeOf(device: Pick<Device, 'serial' | 'connectionMode'>): ConnectionMode {
+/** 连接方式值对象：tcp 设备的 host / port 取自 serial（mDNS 自动连接的取自解析地址） */
+export function connectionModeOf(device: Pick<Device, 'serial' | 'connectionMode' | 'address'>): ConnectionMode {
   if (device.connectionMode === 'usb') return { mode: 'usb', host: null, port: null };
-  const idx = device.serial.lastIndexOf(':');
-  const host = idx > 0 ? device.serial.slice(0, idx) : device.serial;
-  const port = idx > 0 ? Number(device.serial.slice(idx + 1)) : null;
-  return { mode: device.connectionMode, host, port: Number.isInteger(port) ? port : null };
+  const { host, port } = splitAddress(device.address ?? device.serial);
+  return { mode: device.connectionMode, host, port };
+}
+
+/** `ip:port` → 主机与端口（IPv6 主机保留方括号）；没有端口时主机取整串 */
+export function splitAddress(address: string): { host: string; port: number | null } {
+  const idx = address.lastIndexOf(':');
+  const host = idx > 0 ? address.slice(0, idx) : address;
+  const port = idx > 0 ? Number(address.slice(idx + 1)) : null;
+  return { host, port: Number.isInteger(port) ? port : null };
+}
+
+/**
+ * `adb mdns services` 的输出 → 服务名（实例.类型）到 ip:port 的映射。每行：`<实例>	<类型>	<ip:port>`；
+ * 表头行与解析不了的行跳过。
+ */
+export function parseMdnsServices(text: string): Map<string, string> {
+  const services = new Map<string, string>();
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('List of') || line.startsWith('*')) continue;
+    const tokens = line.split(/\s+/);
+    const address = tokens[tokens.length - 1];
+    if (tokens.length < 3 || !address.includes(':')) continue;
+    services.set(`${tokens[0].replace(/\.+$/, '')}.${tokens[1].replace(/\.+$/, '')}`, address);
+  }
+  return services;
+}
+
+/** 给 mDNS 自动连接的设备填上解析地址；没有这类设备时原样返回（列表的常规路径零开销） */
+export function annotateMdnsTransports(devices: Device[], services: Map<string, string>): Device[] {
+  if (!devices.some((d) => isMdnsServiceSerial(d.serial))) return devices;
+  return devices.map((d) => {
+    if (!isMdnsServiceSerial(d.serial)) return d;
+    const address = services.get(d.serial.replace(/\.+$/, ''));
+    return address ? { ...d, address } : d;
+  });
+}
+
+/** 服务名是否对应这台 USB 设备（USB 序列号嵌在实例名 `adb-<序列号>-<后缀>` 里） */
+const isUsbTwinSerial = (mdnsSerial: string, usbSerial: string): boolean => mdnsInstanceOf(mdnsSerial).startsWith(`adb-${usbSerial}-`);
+
+/** 非自动连接的设备里，按地址连接的主机集合与 USB 序列号（自动连接的传输并入这两类） */
+function twinsOf(devices: Device[]): { hosts: Set<string>; usbSerials: string[] } {
+  const hosts = new Set<string>();
+  const usbSerials: string[] = [];
+  for (const d of devices) {
+    if (isMdnsServiceSerial(d.serial)) continue;
+    if (d.transport === 'tcp') hosts.add(splitAddress(d.serial).host);
+    else usbSerials.push(d.serial);
+  }
+  return { hosts, usbSerials };
+}
+
+/**
+ * 同一台设备只保留一条：mDNS 自动连接的那条，与 ip:port 连接落在同一主机（或与 USB 设备同序列号）时并入后者。
+ * adb 服务自己连上手机之后，客户端再按地址连一次，就会出现两条传输（真机实测）——保留 ip:port / USB 那条。
+ * 地址未知的自动连接传输没法判断是否同一台：保留（list 会先尽量补上地址）。
+ */
+export function collapseMdnsTransports(devices: Device[]): Device[] {
+  if (!devices.some((d) => isMdnsServiceSerial(d.serial))) return devices;
+  const { hosts, usbSerials } = twinsOf(devices);
+  return devices.filter((d) => {
+    if (!isMdnsServiceSerial(d.serial)) return true;
+    if (d.address && hosts.has(splitAddress(d.address).host)) return false;
+    return !usbSerials.some((s) => isUsbTwinSerial(d.serial, s));
+  });
+}
+
+/**
+ * `adb mdns services` 里已经没有这条自动连接传输时，向设备本身要地址用的脚本：
+ * `__ADBDECK_ADDR__` 之后是 `ip -4 -o addr show` 的各条（`<序号>: <接口>  inet <ip>/<前缀> …`），
+ * `__ADBDECK_PORT__` 之后是无线调试端口（AOSP 写在 service.adb.tls.port；部分厂商不写，留空）。
+ */
+export const ADDRESS_PROBE_COMMAND =
+  'echo __ADBDECK_ADDR__; ip -4 -o addr show 2>/dev/null; echo __ADBDECK_PORT__; getprop service.adb.tls.port';
+
+export interface DeviceAddresses {
+  /** 非回环、非链路本地的 IPv4 地址及所在接口（按设备输出顺序） */
+  interfaces: { name: string; ip: string }[];
+  /** 无线调试端口；设备不写这个属性时为 null */
+  tlsPort: number | null;
+}
+
+/** 解析 ADDRESS_PROBE_COMMAND 的输出（真机实测：小米 Android 13 的 `ip -o addr` 与不写端口的 getprop） */
+export function parseAddressProbe(text: string): DeviceAddresses {
+  const interfaces: DeviceAddresses['interfaces'] = [];
+  let tlsPort: number | null = null;
+  let section: 'none' | 'addr' | 'port' = 'none';
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === '__ADBDECK_ADDR__') {
+      section = 'addr';
+      continue;
+    }
+    if (line === '__ADBDECK_PORT__') {
+      section = 'port';
+      continue;
+    }
+    if (!line) continue;
+    if (section === 'addr') {
+      const m = /^(\d+):\s+(\S+)\s+inet\s+(\d{1,3}(?:\.\d{1,3}){3})\/\d+/.exec(line);
+      if (!m) continue;
+      const ip = m[3]!;
+      if (ip.startsWith('127.') || ip.startsWith('169.254.')) continue;
+      interfaces.push({ name: m[2]!, ip });
+    } else if (section === 'port') {
+      const port = Number(line);
+      if (Number.isInteger(port) && port > 0 && port <= DEFAULTS.portMax) tlsPort = port;
+      section = 'none';
+    }
+  }
+  return { interfaces, tlsPort };
+}
+
+/**
+ * 给自动连接的传输挑展示地址：与同机 ip:port 传输同主机的优先（与合并规则对齐），其次 wlan 接口，再次第一个；
+ * 设备不写无线调试端口时只有主机、没有端口。
+ */
+export function pickDeviceAddress(found: DeviceAddresses, twinHosts: Iterable<string>): string | undefined {
+  const hosts = new Set(twinHosts);
+  const chosen =
+    found.interfaces.find((i) => hosts.has(i.ip)) ?? found.interfaces.find((i) => i.name.startsWith('wlan')) ?? found.interfaces[0];
+  if (!chosen) return undefined;
+  return found.tlsPort === null ? chosen.ip : `${chosen.ip}:${found.tlsPort}`;
+}
+
+/** 自动连接传输的地址是否指向目标连接（同一台设备）：完整地址相等，或地址只知道主机时主机相等 */
+function isTwinAddress(address: string | undefined, target: string): boolean {
+  if (!address) return false;
+  if (address === target) return true;
+  const a = splitAddress(address);
+  return a.port === null && a.host === splitAddress(target).host;
 }
 
 /** `adb devices -l` 行解析：跳过表头与 daemon 提示；无法解析的行返回给调用方记警告 */
@@ -103,7 +247,7 @@ export function parseDevicesOutput(text: string): Device[] {
  *
  * 长驻进程的输出按行送来（行尾换行已被切行器吃掉）。此前按「一行 = 若干空帧 + 至多一条消息」
  * 处理，单设备时恰好成立；设备 ≥ 2 时帧长比首行长、按单行校验必然失败，帧头 4 个十六进制
- * 字符就残留进序列号（真机复现：设备列表出现 `0036192.168.20.14:39201`）。这里按帧长把跨行
+ * 字符就残留进序列号（真机复现：设备列表出现 `0036192.168.10.14:39201`）。这里按帧长把跨行
  * 负载拼回完整帧再逐行交付。
  *
  * 帧式与经典格式（个别 adb 变体把 `adb devices` 的输出直接打在 track-devices 上）无法从单行
@@ -265,7 +409,8 @@ export function classifyConnectOutput(text: string): ConnectOutcome {
 
 /** `adb disconnect`：未连接视为幂等成功 */
 export function isNotConnected(text: string): boolean {
-  return /not connected/i.test(text);
+  // 两代 adb 的幂等回执：旧版「not connected」，platform-tools 37「no such device '…'」（真机实测）
+  return /not connected|no such device/i.test(text);
 }
 
 function validateHostPort(host: unknown, port: unknown): { host: string; port: number } {
@@ -282,7 +427,8 @@ function validateHostPort(host: unknown, port: unknown): { host: string; port: n
 // ---------------------------------------------------------------------------
 
 export function createDevices(ctx: CoreContext) {
-  async function list(): Promise<Device[]> {
+  /** 设备列表：`adb devices -l` + mDNS 自动连接传输的地址解析（同机的重复传输并入）；collapse=false 时保留重复传输 */
+  async function list(opts: { collapse?: boolean } = {}): Promise<Device[]> {
     const r = await runAdb(ctx, ['devices', '-l'], {
       timeoutMs: ctx.timeouts.devicesList,
       timeoutCode: 'DEV_LIST_TIMEOUT',
@@ -296,7 +442,110 @@ export function createDevices(ctx: CoreContext) {
     }
     const { devices, skipped } = parseDevicesOutputWithSkips(r.stdout);
     for (const line of skipped) ctx.log.warn(`devices -l: 无法解析的行已跳过：${line}`);
-    return devices;
+    const resolved = await resolveMdns(devices);
+    return opts.collapse === false ? resolved : collapseMdnsTransports(resolved);
+  }
+
+  /** 最近一次列表里有没有 mDNS 自动连接的设备（断开时据此决定要不要找同机的重复传输） */
+  let mdnsSeen = false;
+
+  /**
+   * 自动连接传输上次解析到的地址（按 serial）。adb 只在 mDNS 里发现服务时才会自己连上去，所以传输刚出现时
+   * `adb mdns services` 一定查得到；手机息屏后不再广播，发现记录随之消失，TLS 连接却还在——此后沿用这里的地址。
+   * 传输从列表里消失即作废（重连后端口会变）。
+   */
+  const mdnsAddresses = new Map<string, string>();
+  /** 向设备本身问地址：进行中的请求（并发的 list 共用一次）与上次失败的时刻（冷却期内不再问） */
+  const addressProbes = new Map<string, Promise<string | undefined>>();
+  const probeFailedAt = new Map<string, number>();
+  const PROBE_RETRY_MS = 5_000;
+
+  /**
+   * 给 mDNS 自动连接的设备补地址：先查一次 `adb mdns services`（本机 adb 服务的查询，不碰设备），查不到的沿用上次解析结果；
+   * 仍然没有地址、又不是并入 USB 那条的话，向设备本身问一次（每条传输只问一次，结果留到传输消失）。
+   * 没有地址就没法和按地址连接的同机传输合并，同一台手机会在列表里出现两条——其中一条是一长串服务名。失败不影响列表。
+   */
+  async function resolveMdns(devices: Device[]): Promise<Device[]> {
+    const mdns = devices.filter((d) => isMdnsServiceSerial(d.serial));
+    mdnsSeen = mdns.length > 0;
+    if (!mdnsSeen) {
+      mdnsAddresses.clear();
+      probeFailedAt.clear();
+      return devices;
+    }
+    for (const serial of [...mdnsAddresses.keys(), ...probeFailedAt.keys()]) {
+      if (!mdns.some((d) => d.serial === serial)) {
+        mdnsAddresses.delete(serial);
+        probeFailedAt.delete(serial);
+      }
+    }
+
+    let resolved = devices;
+    try {
+      const r = await runAdb(ctx, ['mdns', 'services'], {
+        timeoutMs: Math.min(3_000, ctx.timeouts.devicesList),
+        timeoutCode: 'SYS_INTERNAL_ERROR',
+        what: '查询 mDNS 服务',
+      });
+      resolved = annotateMdnsTransports(devices, parseMdnsServices(r.stdout));
+    } catch (err) {
+      ctx.log.warn(`adb mdns services 查询失败，自动连接的设备沿用上次解析到的地址：${err instanceof Error ? err.message : String(err)}`);
+    }
+    resolved = resolved.map((d) =>
+      isMdnsServiceSerial(d.serial) && !d.address && mdnsAddresses.has(d.serial) ? { ...d, address: mdnsAddresses.get(d.serial)! } : d,
+    );
+    for (const d of resolved) {
+      if (d.address) mdnsAddresses.set(d.serial, d.address);
+    }
+
+    const missing = resolved.filter((d) => isMdnsServiceSerial(d.serial) && !d.address);
+    if (missing.length === 0) return resolved;
+    const { hosts, usbSerials } = twinsOf(resolved);
+    const found = new Map<string, string>();
+    // 会并入 USB 那条的不用问（服务名里带着 USB 序列号）
+    await Promise.all(
+      missing
+        .filter((d) => !usbSerials.some((s) => isUsbTwinSerial(d.serial, s)))
+        .map(async (d) => {
+          const address = await probeAddress(d.serial, hosts);
+          if (address) found.set(d.serial, address);
+        }),
+    );
+    if (found.size === 0) return resolved;
+    return resolved.map((d) => (found.has(d.serial) ? { ...d, address: found.get(d.serial)! } : d));
+  }
+
+  /** 向自动连接的设备本身问一次地址（只读的 ip addr / getprop）；问不到的话冷却期内不再问，免得拖慢每一次列表 */
+  function probeAddress(serial: string, twinHosts: Set<string>): Promise<string | undefined> {
+    const inflight = addressProbes.get(serial);
+    if (inflight) return inflight;
+    const failedAt = probeFailedAt.get(serial);
+    if (failedAt !== undefined && ctx.now() - failedAt < PROBE_RETRY_MS) return Promise.resolve(undefined);
+    const task = (async (): Promise<string | undefined> => {
+      try {
+        const r = await runAdb(ctx, ['-s', serial, 'shell', ADDRESS_PROBE_COMMAND], {
+          timeoutMs: Math.min(3_000, ctx.timeouts.devicesList),
+          timeoutCode: 'SYS_INTERNAL_ERROR',
+          what: '读取自动连接设备的网络地址',
+        });
+        return pickDeviceAddress(parseAddressProbe(r.stdout), twinHosts);
+      } catch (err) {
+        ctx.log.warn(`向自动连接的设备 ${serial} 读取网络地址失败：${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
+      } finally {
+        addressProbes.delete(serial);
+      }
+    })().then((address) => {
+      if (address) {
+        mdnsAddresses.set(serial, address);
+        probeFailedAt.delete(serial);
+      } else {
+        probeFailedAt.set(serial, ctx.now());
+      }
+      return address;
+    });
+    addressProbes.set(serial, task);
+    return task;
   }
 
   // ---- track -------------------------------------------------------------
@@ -384,6 +633,7 @@ export function createDevices(ctx: CoreContext) {
     const prev = known.get(serial);
     let model = prev?.model ?? '';
     let product = prev?.product ?? '';
+    let address = prev?.address;
     // 与 adb-devices 合并型号信息；失败则沿用上次已知值
     let listed: boolean | null = null;
     try {
@@ -393,17 +643,19 @@ export function createDevices(ctx: CoreContext) {
       if (found) {
         model = found.model;
         product = found.product;
+        address = found.address;
       }
     } catch {
       // 合并失败不影响事件
     }
     // 跟踪器报它离开了 device，而 devices -l 已经不列它：它已被移除。
-    // adb 在设备断开后只补发一帧设备列表（以空帧收尾），不单独通知移除了谁
-    if (listed === false && state !== 'device') {
+    // adb 在设备断开后只补发一帧设备列表（以空帧收尾），不单独通知移除了谁。
+    // mDNS 自动连接的传输被并入同机的 ip:port 连接时（列表里不再有它）同样按移除处理，否则会以空型号重新出现。
+    if (listed === false && (state !== 'device' || isMdnsServiceSerial(serial))) {
       removeKnown(serial);
       return;
     }
-    const device = makeDevice({ serial, state, model, product });
+    const device = makeDevice({ serial, state, model, product, ...(address ? { address } : {}) });
     known.set(serial, device);
     emit({ kind: prev ? 'changed' : 'added', device });
     if (device.state !== 'device') ctx.deviceLost(serial);
@@ -707,13 +959,31 @@ export function createDevices(ctx: CoreContext) {
     }
     const args = all ? ['disconnect'] : ['disconnect', target];
     try {
+      // 同机的 mDNS 自动连接传输一并断开（按服务名断，真机验证有效且 adb 不会自行重连）：
+      // 只断 ip:port 那条时，adb 服务自己连上的那条会顶上来，设备看起来「断不开」。
+      // 只在最近的列表里见过自动连接的设备时才多查一次（常规路径不多调 adb）
+      let twins: string[] = [];
+      if (!all && mdnsSeen) {
+        twins = await list({ collapse: false }).then(
+          (ds) => ds.filter((d) => isMdnsServiceSerial(d.serial) && isTwinAddress(d.address, target)).map((d) => d.serial),
+          () => [] as string[],
+        );
+        for (const serial of twins) {
+          await runAdb(ctx, ['disconnect', serial], {
+            timeoutMs: ctx.timeouts.disconnect,
+            timeoutCode: 'DEV_DISCONNECT_FAILED',
+            what: `断开自动连接的传输 ${serial}`,
+          });
+        }
+      }
       const r = await runAdb(ctx, args, {
         timeoutMs: ctx.timeouts.disconnect,
         timeoutCode: 'DEV_DISCONNECT_FAILED',
         what: `断开 ${target}`,
       });
       const text = `${r.stdout}\n${r.stderr}`;
-      if (r.exitCode !== 0 && !isNotConnected(text)) {
+      // 自动连接的传输已按服务名断掉时，再按地址断一次只会得到「no such device」：同样按幂等成功处理
+      if (r.exitCode !== 0 && !isNotConnected(text) && twins.length === 0) {
         throw new CoreError('DEV_DISCONNECT_FAILED', `断开 ${target} 失败：${(r.stderr.trim() || r.stdout.trim() || `退出码 ${r.exitCode}`).slice(0, 500)}`, {
           target,
           exitCode: r.exitCode,

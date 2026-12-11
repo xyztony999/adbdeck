@@ -165,7 +165,10 @@ export function createFiles(ctx: CoreContext) {
     const serial = assertNonEmptyString(params.serial, 'serial');
     const dir = validateRemote(params.path ?? DEFAULTS.filesPath, 'path');
     await ctx.assertDeviceReady(serial);
-    const r = await runAdb(ctx, ['-s', serial, 'shell', 'ls', '-la', dir], {
+    // 列目录一律带尾斜杠：Android 11+ 上 /sdcard 是指向 /storage/self/primary 的符号链接，
+    // 不带斜杠时 ls 列出的是链接自身（真机实测整页只剩一行「/sdcard 21 B」）。
+    const listedDir = dir === '/' ? '/' : `${dir}/`;
+    const r = await runAdb(ctx, ['-s', serial, 'shell', 'ls', '-la', listedDir], {
       timeoutMs: ctx.timeouts.filesList,
       timeoutCode: 'SYS_INTERNAL_ERROR',
       what: `列出 ${dir}`,

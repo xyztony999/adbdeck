@@ -11,8 +11,8 @@ import { isRunnerError, type ExitInfo, type LongProcess, type RunnerError } from
 import type { LogcatEndReasonCode, LogLevelCode } from './enums';
 import type { LogcatFilters, LogcatHandle, LogcatLine, LogcatReadResult, LogcatSession } from './types';
 
-/** `logcat -v time` 行：`MM-DD HH:MM:SS.mmm PID L Tag: message`（PRD 5.2） */
-const LINE_RE = /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+([VDIWEF])\s+(.*?)\s*: (.*)$/;
+/** `logcat -v time` 行（契约 mcp §4.2.12 / API-7 设计注记）：`MM-DD HH:MM:SS.mmm L/Tag( PID): message`——level 在前、pid 在括号内，非 threadtime 的 `PID L Tag: message` */
+const LINE_RE = /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEF])\/(.*?)\(\s*(\d+)\s*\):\s(.*)$/;
 
 const LEVEL_RANK: Record<LogLevelCode, number> = { V: 0, D: 1, I: 2, W: 3, E: 4, F: 5 };
 
@@ -23,9 +23,9 @@ export function parseLogcatLine(line: string, year: number): LogcatLine | null {
   const clock = m[1].slice(6);
   return {
     time: `${year}-${mm}-${dd}T${clock}`,
-    pid: Number(m[2]),
-    level: m[3] as LogLevelCode,
-    tag: m[4],
+    level: m[2] as LogLevelCode,
+    tag: m[3],
+    pid: Number(m[4]),
     message: m[5],
   };
 }

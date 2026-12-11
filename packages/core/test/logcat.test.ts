@@ -3,7 +3,7 @@ import type { FakeLongProcess, LogcatLine, LogcatSession } from '../src';
 import { buildLogcatArgs, lineMatches, parseLogcatLine, validateLogcatArgs } from '../src';
 import { expectRejection, makeRig, waitFor } from './helpers';
 
-const line = (i: number, level = 'I'): string => `01-02 10:00:${String(Math.floor(i / 1000) % 60).padStart(2, '0')}.${String(i % 1000).padStart(3, '0')} ${1000 + (i % 3)} ${level} Tag${i % 2}: message ${i}`;
+const line = (i: number, level = 'I'): string => `01-02 10:00:${String(Math.floor(i / 1000) % 60).padStart(2, '0')}.${String(i % 1000).padStart(3, '0')} ${level}/Tag${i % 2}( ${1000 + (i % 3)}): message ${i}`;
 
 function rigForLogcat() {
   return makeRig({ timeouts: { logcatStartSettle: 10 } });
@@ -27,16 +27,24 @@ async function started(rig: ReturnType<typeof makeRig>): Promise<{ handle: Handl
 }
 
 describe('logcat：解析与参数（PRD 5.2 / 4.2.13）', () => {
-  it('parseLogcatLine：`MM-DD HH:MM:SS.mmm PID L Tag: message`，年份取本机当前年', () => {
-    expect(parseLogcatLine('01-02 10:00:00.123 4567 E ActivityManager: something happened', 2026)).toEqual({
+  it('parseLogcatLine：`MM-DD HH:MM:SS.mmm L/Tag( PID): message`（-v time 格式，契约 API-7），年份取本机当前年', () => {
+    expect(parseLogcatLine('01-02 10:00:00.123 E/ActivityManager( 4567): something happened', 2026)).toEqual({
       time: '2026-01-02T10:00:00.123',
       pid: 4567,
       level: 'E',
       tag: 'ActivityManager',
       message: 'something happened',
     });
+    expect(parseLogcatLine('12-09 22:53:11.961 W/DevicePolicyManager( 2000): Unknown user type: UserInfo{999}', 2026)).toEqual({
+      time: '2026-12-09T22:53:11.961',
+      pid: 2000,
+      level: 'W',
+      tag: 'DevicePolicyManager',
+      message: 'Unknown user type: UserInfo{999}',
+    });
     expect(parseLogcatLine('garbage', 2026)).toBeNull();
-    expect(parseLogcatLine('01-02 10:00:00 4567 E T: m', 2026)).toBeNull();
+    expect(parseLogcatLine('--------- beginning of main', 2026)).toBeNull();
+    expect(parseLogcatLine('01-02 10:00:00.123 4567 E ActivityManager: threadtime 形态不匹配 -v time 解析', 2026)).toBeNull();
   });
 
   it('buildLogcatArgs：tag / level / pid 交给 logcat；有界读取追加 -t', () => {
@@ -46,7 +54,7 @@ describe('logcat：解析与参数（PRD 5.2 / 4.2.13）', () => {
   });
 
   it('lineMatches：levelMin 与 keyword 在核心内匹配', () => {
-    const l = parseLogcatLine('01-02 10:00:00.123 1 W Tag: hello world', 2026)!;
+    const l = parseLogcatLine('01-02 10:00:00.123 W/Tag( 1): hello world', 2026)!;
     expect(lineMatches(l, { levelMin: 'W' })).toBe(true);
     expect(lineMatches(l, { levelMin: 'E' })).toBe(false);
     expect(lineMatches(l, { keyword: 'world' })).toBe(true);
@@ -210,8 +218,8 @@ describe('core.logcat.read（代理有界读取，PRD 7.2）', () => {
     const p = rig.core.logcat.read({ serial: 'S1', durationMs: 120, filters: { keyword: 'needle' } });
     await waitFor(() => rig.fake.processes.length === 1);
     const proc = rig.fake.processes[0]!;
-    proc.emitLine('01-02 10:00:00.000 1 I Tag: haystack needle here');
-    proc.emitLine('01-02 10:00:00.001 1 I Tag: nothing here');
+    proc.emitLine('01-02 10:00:00.000 I/Tag( 1): haystack needle here');
+    proc.emitLine('01-02 10:00:00.001 I/Tag( 1): nothing here');
     const result = await p;
     expect(result.lines).toHaveLength(1);
     expect(result.lines[0]!.message).toBe('haystack needle here');

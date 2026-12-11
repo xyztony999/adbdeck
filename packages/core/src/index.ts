@@ -34,17 +34,26 @@ export type { ManifestLabel, ZipTailEntry, ZipTailInfo } from './apk';
 
 export { parseAdbVersion } from './env';
 export {
+  ADDRESS_PROBE_COMMAND,
+  annotateMdnsTransports,
   classifyConnectOutput,
+  collapseMdnsTransports,
   connectionModeOf,
+  isMdnsServiceSerial,
   isNotConnected,
   makeDevice,
+  parseAddressProbe,
   parseDevicesOutput,
   parseDevicesOutputWithSkips,
   parseGetprop,
+  parseMdnsServices,
   parseWmSize,
+  pickDeviceAddress,
+  splitAddress,
   transportOf,
   TrackerFramer,
 } from './devices';
+export type { DeviceAddresses } from './devices';
 export { classifyPairOutput, validatePairArgs } from './pair';
 export { createServiceCollector, validateDiscoverArgs } from './wireless';
 export { hasPngEnd, parsePngSize, rawPrefix } from './screen';

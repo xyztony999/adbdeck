@@ -48,11 +48,11 @@ export interface ConnectionMode {
 
 /** 设备（聚合根）：事实源 = adb，每次查询即真值（P-03），核心不缓存 */
 export interface Device {
-  /** adb 序列号（tcp 设备为 ip:port） */
+  /** adb 序列号（tcp 设备为 ip:port；mDNS 自动连接的为服务名 adb-<序列号>-<后缀>._adb-tls-connect._tcp） */
   serial: string;
   /** device_state 的 code；不含 connecting（客户端进度态） */
   state: DeviceStateCode;
-  /** device_transport 的 code；由 serial 推断（含冒号 → tcp） */
+  /** device_transport 的 code；由 serial 推断（含冒号或 mDNS 服务名 → tcp） */
   transport: DeviceTransportCode;
   /** connection_mode 的 code；usb 设备为 usb；tcp 设备未命中记录时为 wireless_tcpip */
   connectionMode: ConnectionModeCode;
@@ -60,6 +60,11 @@ export interface Device {
   model: string;
   /** 来自 `devices -l` 的 product 字段 */
   product: string;
+  /**
+   * mDNS 自动连接的传输解析到的 ip:port；界面以此代替 serial 展示，操作仍用 serial。其它设备省略。
+   * adb 的 mDNS 发现记录过期后（手机息屏不再广播，连接还在）沿用上次解析结果或向设备询问，此时可能只有主机、没有端口。
+   */
+  address?: string;
 }
 
 /**

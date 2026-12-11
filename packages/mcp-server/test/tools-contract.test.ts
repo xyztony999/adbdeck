@@ -338,7 +338,7 @@ describe('工具成功路径：structuredContent + text(JSON)（契约 §4.4.3 �
     const local = `${dir}/payload.bin`;
     writeFileSync(local, Buffer.alloc(10));
     h.fake
-      .on('-s S1 shell ls -la /sdcard', () => ({ stdout: 'total 1\n-rw-rw---- 1 root sdcard 1 2026-12-01 10:00 a.txt\n' }))
+      .on('-s S1 shell ls -la /sdcard/', () => ({ stdout: 'total 1\n-rw-rw---- 1 root sdcard 1 2026-12-01 10:00 a.txt\n' }))
       .on(`-s S1 push ${local} /sdcard`, () => ({ stdout: '1 file(s) pushed, 10 bytes in 0.001 secs.\n' }))
       .on(`-s S1 pull /sdcard/a.txt ${dir}`, () => ({ stdout: '1 file(s) pulled. 1 bytes in 0.001 secs.\n' }));
     expect((await h.call('file_list_dir', { serial: 'S1' })).structuredContent).toMatchObject({ path: '/sdcard', entries: [{ name: 'a.txt', size: 1, isDir: false }] });
@@ -375,8 +375,8 @@ describe('工具成功路径：structuredContent + text(JSON)（契约 §4.4.3 �
     while (!h.fake.processes.length) await new Promise((r) => setTimeout(r, 2));
     const proc = h.fake.processes[0]!;
     expect(proc.args).toEqual(['-s', 'S1', 'logcat', '-v', 'time', '-t', '2', '*:E']);
-    proc.emitLine('01-02 10:00:00.000 1 E Tag: boom');
-    proc.emitLine('01-02 10:00:00.001 2 E Tag: bang');
+    proc.emitLine('01-02 10:00:00.000 E/Tag( 1): boom');
+    proc.emitLine('01-02 10:00:00.001 E/Tag( 2): bang');
     const r = await p;
     expect(r.structuredContent).toMatchObject({ truncated: true, lines: [{ level: 'E', tag: 'Tag', message: 'boom' }, { message: 'bang' }] });
     expect((r.structuredContent!.session as { endReason: string }).endReason).toBe('stopped');

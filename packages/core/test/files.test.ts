@@ -63,11 +63,11 @@ describe('files：解析器（PRD 5.2 映射）', () => {
 describe('core.files.list（PRD 4.2.7）', () => {
   it('成功：默认 /sdcard，路径不带尾斜杠；不发事件', async () => {
     const rig = makeRig();
-    rig.fake.on('-s S1 shell ls -la /sdcard', () => ({ stdout: LS_OUTPUT }));
+    rig.fake.on('-s S1 shell ls -la /sdcard/', () => ({ stdout: LS_OUTPUT }));
     const result = await rig.core.files.list({ serial: 'S1' });
     expect(result.path).toBe('/sdcard');
     expect(result.entries.map((e) => e.name)).toEqual(['My Folder', 'app.apk', 'link', 'notes.txt']);
-    rig.fake.on('-s S1 shell ls -la /sdcard/Download', () => ({ stdout: 'total 0\n' }));
+    rig.fake.on('-s S1 shell ls -la /sdcard/Download/', () => ({ stdout: 'total 0\n' }));
     expect(await rig.core.files.list({ serial: 'S1', path: '/sdcard/Download/' })).toEqual({ path: '/sdcard/Download', entries: [] });
     expect(eventsOf(rig, 'file')).toHaveLength(0);
     await expectRejection(rig.core.files.list({ serial: 'S1', path: 'relative' }), 'SYS_ARG_INVALID');
@@ -75,13 +75,13 @@ describe('core.files.list（PRD 4.2.7）', () => {
 
   it('路径不存在 / 需 root / 不是目录 → FIL_PATH_*', async () => {
     const rig = makeRig();
-    rig.fake.on('-s S1 shell ls -la /nope', () => ({ exitCode: 1, stderr: "ls: /nope: No such file or directory\n" }));
+    rig.fake.on('-s S1 shell ls -la /nope/', () => ({ exitCode: 1, stderr: "ls: /nope: No such file or directory\n" }));
     await expectRejection(rig.core.files.list({ serial: 'S1', path: '/nope' }), 'FIL_PATH_NOT_FOUND');
-    rig.fake.on('-s S1 shell ls -la /data/adb', () => ({ exitCode: 1, stdout: 'ls: /data/adb: Permission denied\n' }));
+    rig.fake.on('-s S1 shell ls -la /data/adb/', () => ({ exitCode: 1, stdout: 'ls: /data/adb: Permission denied\n' }));
     await expectRejection(rig.core.files.list({ serial: 'S1', path: '/data/adb' }), 'FIL_PATH_PERMISSION_DENIED');
-    rig.fake.on('-s S1 shell ls -la /sdcard/a.txt', () => ({ exitCode: 1, stderr: 'ls: /sdcard/a.txt: Not a directory\n' }));
+    rig.fake.on('-s S1 shell ls -la /sdcard/a.txt/', () => ({ exitCode: 1, stderr: 'ls: /sdcard/a.txt: Not a directory\n' }));
     await expectRejection(rig.core.files.list({ serial: 'S1', path: '/sdcard/a.txt' }), 'FIL_PATH_NOT_DIR');
-    rig.fake.on('-s S1 shell ls -la /x', () => ({ exitCode: 2, stderr: 'weird' }));
+    rig.fake.on('-s S1 shell ls -la /x/', () => ({ exitCode: 2, stderr: 'weird' }));
     await expectRejection(rig.core.files.list({ serial: 'S1', path: '/x' }), 'SYS_INTERNAL_ERROR');
   });
 });
