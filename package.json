@@ -1,6 +1,6 @@
 {
   "name": "adbdeck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "adbdeck — ADB 可视化客户端 + 配套 MCP 服务（Electron + Vue3 + TypeScript）",
   "license": "MIT",

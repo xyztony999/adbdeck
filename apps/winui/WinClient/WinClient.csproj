@@ -29,7 +29,7 @@
     <DefaultLanguage>zh-CN</DefaultLanguage>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>adbdeck</Product>
     <AssemblyName>Adbdeck.WinClient</AssemblyName>
     <!-- 窗口 / 任务栏 / 资源管理器图标（与原客户端同一枚 brand 图标；运行期另由 AppWindow.SetIcon 指到随包的 Assets 副本） -->
