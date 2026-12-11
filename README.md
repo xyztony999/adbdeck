@@ -55,7 +55,7 @@ AI 代理 ──stdio──▶ MCP 服务（adbdeck-mcp）───────�
 
 ## 运行发布版
 
-从 [Releases](https://github.com/xyztony999/adbdeck/releases) 下载 `adbdeck-winclient-vX.Y.Z.zip`，解压后双击 `Adbdeck.WinClient.exe`。
+从 [Releases](https://github.com/xyztony999/adbdeck/releases) 下载安装包 `adbdeck-setup-vX.Y.Z.exe`，双击安装（开始菜单 / 桌面快捷方式；**缺失的 .NET 8 桌面运行时与 Windows App SDK 1.6 运行时会自动下载安装**）。偏好便携使用可下 `adbdeck-winclient-vX.Y.Z.zip`，解压直接运行。
 
 **运行时前置**（框架依赖发布，不打包运行时）：
 

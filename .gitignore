@@ -25,3 +25,4 @@ apps/winui/**/bin/
 apps/winui/**/obj/
 apps/winui/**/publish/
 apps/winui/.vs/
+apps/winui/packaging/out/
