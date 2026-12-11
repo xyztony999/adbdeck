@@ -1,5 +1,6 @@
 name: CI
 
+# Windows 优先（P-08）：core / mcp-server 的 platform 测试与全部客户端作业都按 Windows 口径跑。
 on:
   push:
     branches: [main]
@@ -8,9 +9,9 @@ on:
 
 jobs:
   server:
-    name: core + mcp-server (node)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: core + mcp-server
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +32,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      - run: npm ci
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
