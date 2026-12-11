@@ -6,6 +6,7 @@
 // 退出：客户端正常退出 kill 子进程树 + 删发现文件；sidecar 崩溃自动重启（最多 3 次，间隔 2 s），超出后上报告警。
 // 安全：不监听端口、不 spawn adb（WC-02）——本类只 spawn node（sidecar 一处）。
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -140,6 +141,9 @@ public sealed class SidecarHostOptions
     public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
 
     public Action<string>? Log { get; init; }
+
+    /// <summary>发现文件里的 pid 是否真是 sidecar（缺省按「存活且进程名为 node」；测试注入）。</summary>
+    public Func<int, bool>? IsSidecarProcess { get; init; }
 }
 
 /// <summary>sidecar 启动失败（Node 缺失 / 脚本缺失 / 发现文件超时）。</summary>
@@ -234,9 +238,12 @@ public sealed class SidecarHost : IAsyncDisposable
     /// </summary>
     public async Task<SidecarEndpoint> StartAsync(CancellationToken cancellationToken = default)
     {
-        // 复用优先于脚本检查：发现文件里的 pid 仍存活 → 不重复拉起（§2.3），与脚本是否在位无关
+        // 复用优先于脚本检查：发现文件里的 pid 仍存活且确实是 node → 不重复拉起（§2.3），与脚本是否在位无关。
+        // 只判「pid 存活」不够：Windows 很快就会复用 pid，陈旧发现文件 + 被别的进程复用的 pid 会让客户端
+        // 把一个无关进程当成 sidecar 去复用，通道永远连不上（请求全部超时）。
+        var isSidecar = _options.IsSidecarProcess ?? IsNodeProcess;
         var existing = SidecarDiscoveryFile.Read(_options.DiscoveryFilePath());
-        if (existing?.Pid is { } pid && IsProcessAlive(pid))
+        if (existing?.Pid is { } pid && isSidecar(pid))
         {
             _options.Log?.Invoke($"SidecarHost：发现文件 pid={pid} 仍存活，复用现有 sidecar");
             return existing;
@@ -438,6 +445,29 @@ public sealed class SidecarHost : IAsyncDisposable
             return false;
         }
         catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>默认的 sidecar 判定：pid 存活且进程名是 node（sidecar 一律由 node 运行）。读不到进程名（别的用户的进程等）不认。</summary>
+    private static bool IsNodeProcess(int pid)
+    {
+        if (!IsProcessAlive(pid))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return string.Equals(p.ProcessName, "node", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (Win32Exception)
         {
             return false;
         }

@@ -18,7 +18,21 @@ internal sealed class FakeSidecarClient : ISidecarClient
 
     public event Action? Disconnected;
 
-    public IObservable<DeviceChangeEvent> DeviceEvents => _events;
+    public IObservable<DeviceChangeEvent> DeviceEvents => _deviceEvents;
+
+    public IObservable<CommandEvent> CommandEvents => _commandEvents;
+
+    public IObservable<LogcatEventPayload> LogcatEvents => _logcatEvents;
+
+    public IObservable<PairingEvent> PairingEvents => _pairingEvents;
+
+    public IObservable<FileTransfer> TransferEvents => _transferEvents;
+
+    public IObservable<ActivityEvent> ActivityEvents => _activityEvents;
+
+    public IObservable<HubStatus> HubEvents => _hubEvents;
+
+    public IObservable<AdbEnv> EnvEvents => _envEvents;
 
     public int ListDevicesCalls { get; private set; }
 
@@ -30,7 +44,47 @@ internal sealed class FakeSidecarClient : ISidecarClient
     /// <summary>channel → 抛出的 SidecarException（优先于 Replies）。</summary>
     public Dictionary<string, SidecarException> Errors { get; } = [];
 
-    private readonly DeviceEventStreamForTests _events = new();
+    /// <summary>挂起的通道（长驻调用模拟：请求永不返回，UntilCancelar fire；wireless.discover 等待态测试用）。</summary>
+    public HashSet<string> Pending { get; } = [];
+
+    /// <summary>暂存的通道（请求返回未完成任务，测试经 CompleteDeferred 定点放行；队列上限 / 竞态类测试用）。</summary>
+    public HashSet<string> Deferred { get; } = [];
+
+    private readonly List<(object Tcs, Action<string> Complete, string Channel)> _deferredParked = [];
+
+    /// <summary>当前暂存中的请求数。</summary>
+    public int DeferredParkedCount => _deferredParked.Count;
+
+    /// <summary>放行某通道全部暂存请求（json 为它们的响应体）。</summary>
+    public void CompleteDeferred(string channel, string json)
+    {
+        for (var i = _deferredParked.Count - 1; i >= 0; i--)
+        {
+            var (tcs, complete, ch) = _deferredParked[i];
+            if (ch != channel)
+            {
+                continue;
+            }
+
+            _deferredParked.RemoveAt(i);
+            complete(json);
+        }
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions ReplyOptions = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly TestEventStream<DeviceChangeEvent> _deviceEvents = new();
+    private readonly TestEventStream<CommandEvent> _commandEvents = new();
+    private readonly TestEventStream<LogcatEventPayload> _logcatEvents = new();
+    private readonly TestEventStream<PairingEvent> _pairingEvents = new();
+    private readonly TestEventStream<FileTransfer> _transferEvents = new();
+    private readonly TestEventStream<ActivityEvent> _activityEvents = new();
+    private readonly TestEventStream<HubStatus> _hubEvents = new();
+    private readonly TestEventStream<AdbEnv> _envEvents = new();
 
     public Task<T> RequestAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
     {
@@ -38,6 +92,27 @@ internal sealed class FakeSidecarClient : ISidecarClient
         if (Errors.TryGetValue(channel, out var error))
         {
             throw error;
+        }
+
+        if (Pending.Contains(channel))
+        {
+            // 长驻调用：不完成，但尊重 CancellationToken（真实 SidecarClient 语义——二维码等待改名 / 取消测试依赖）
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (cancellationToken.CanBeCanceled)
+            {
+                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            }
+
+            return tcs.Task;
+        }
+
+        if (Deferred.Contains(channel))
+        {
+            // 暂存调用：返回未完成任务，CompleteDeferred(channel, json) 定点放行
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Action<string> complete = jsonReply => ((TaskCompletionSource<T>)tcs).SetResult(JsonSerializer.Deserialize<T>(jsonReply, ReplyOptions)!);
+            _deferredParked.Add((tcs, complete, channel));
+            return tcs.Task;
         }
 
         if (Replies.TryGetValue(channel, out var json))
@@ -49,6 +124,19 @@ internal sealed class FakeSidecarClient : ISidecarClient
         }
 
         throw new SidecarException(SidecarException.FailureKind.NotConnected, "通道未连接");
+    }
+
+    public async Task<(T? Data, SidecarError? Warning)> RequestWithWarningAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
+    {
+        var data = await RequestAsync<T>(channel, payload, cancellationToken, timeout).ConfigureAwait(false);
+        // 脚本化 warning：Replies 键为 "channel#warning" 时携带 warning 信封（data 照常来自 Replies[channel]）
+        if (Replies.TryGetValue(channel + "#warning", out var warningJson) && warningJson is not null)
+        {
+            var warning = JsonSerializer.Deserialize<SidecarError>(warningJson, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true });
+            return (data, warning);
+        }
+
+        return (data, null);
     }
 
     public Task<List<Device>> ListDevicesAsync(CancellationToken cancellationToken = default)
@@ -74,30 +162,45 @@ internal sealed class FakeSidecarClient : ISidecarClient
 
     public void FireDisconnected() => Disconnected?.Invoke();
 
-    public void FireDeviceEvent(DeviceChangeEvent change) => _events.Publish(change);
+    public void FireDeviceEvent(DeviceChangeEvent change) => _deviceEvents.Publish(change);
 
-    private sealed class DeviceEventStreamForTests : IObservable<DeviceChangeEvent>
+    public void FireCommandEvent(CommandEvent e) => _commandEvents.Publish(e);
+
+    public void FireLogcatEvent(LogcatEventPayload e) => _logcatEvents.Publish(e);
+
+    public void FirePairingEvent(PairingEvent e) => _pairingEvents.Publish(e);
+
+    public void FireTransferEvent(FileTransfer t) => _transferEvents.Publish(t);
+
+    public void FireActivityEvent(ActivityEvent e) => _activityEvents.Publish(e);
+
+    public void FireHubEvent(HubStatus h) => _hubEvents.Publish(h);
+
+    public void FireEnvEvent(AdbEnv e) => _envEvents.Publish(e);
+}
+
+/// <summary>测试用事件流（IObservable 最小实现；批次②起共用）。</summary>
+internal sealed class TestEventStream<T> : IObservable<T>
+{
+    private readonly List<IObserver<T>> _observers = [];
+
+    public void Publish(T value)
     {
-        private readonly List<IObserver<DeviceChangeEvent>> _observers = [];
-
-        public void Publish(DeviceChangeEvent change)
+        foreach (var observer in _observers.ToArray())
         {
-            foreach (var observer in _observers.ToArray())
-            {
-                observer.OnNext(change);
-            }
+            observer.OnNext(value);
         }
+    }
 
-        public IDisposable Subscribe(IObserver<DeviceChangeEvent> observer)
-        {
-            _observers.Add(observer);
-            return new Unsubscriber(_observers, observer);
-        }
+    public IDisposable Subscribe(IObserver<T> observer)
+    {
+        _observers.Add(observer);
+        return new Unsubscriber(_observers, observer);
+    }
 
-        private sealed class Unsubscriber(List<IObserver<DeviceChangeEvent>> observers, IObserver<DeviceChangeEvent> observer) : IDisposable
-        {
-            public void Dispose() => observers.Remove(observer);
-        }
+    private sealed class Unsubscriber(List<IObserver<T>> observers, IObserver<T> observer) : IDisposable
+    {
+        public void Dispose() => observers.Remove(observer);
     }
 }
 
@@ -210,8 +313,8 @@ public class DeviceListViewModelTests
     [Fact]
     public void Row_Presentation_ModelFallbackAndTransportTag()
     {
-        var row = new DeviceRow(Device("192.168.20.14:39201", transport: "tcp", model: ""));
-        Assert.Equal("192.168.20.14:39201", row.ModelDisplay); // 型号缺失回退 serial
+        var row = new DeviceRow(Device("192.168.10.14:39201", transport: "tcp", model: ""));
+        Assert.Equal("192.168.10.14:39201", row.ModelDisplay); // 型号缺失回退 serial
         Assert.Equal("TCP", row.TransportLabel);
         Assert.True(row.IsOnline);
         var offline = new DeviceRow(Device("x", state: "unauthorized"));
@@ -361,7 +464,7 @@ public class PropsViewModelTests
     }
 }
 
-public class ScreenshotViewModelTests
+public class ConsoleViewModelTests
 {
     private static Device? Current(string? serial = "a") => serial is null
         ? null
@@ -378,12 +481,12 @@ public class ScreenshotViewModelTests
             },
         };
         Device? current = Current();
-        var vm = new ScreenshotViewModel(client, () => current, new InlineDispatcher());
+        var vm = new ConsoleViewModel(client, () => current, new InlineDispatcher());
         vm.Activate();
 
         await vm.CaptureCommand.ExecuteAsync(null);
 
-        Assert.Equal(ScreenshotViewModel.CaptureState.Ok, vm.State);
+        Assert.Equal(ConsoleViewModel.CaptureState.Ok, vm.State);
         Assert.NotNull(vm.PngBytes);
         Assert.Equal("hello", System.Text.Encoding.UTF8.GetString(vm.PngBytes!)); // base64 解码
         Assert.Equal(108, vm.ImageWidth);
@@ -396,12 +499,12 @@ public class ScreenshotViewModelTests
     {
         var client = new FakeSidecarClient();
         client.Errors["screen.capture"] = new SidecarException(SidecarException.FailureKind.Envelope, "截图超时", "SCR_CAPTURE_TIMEOUT");
-        var vm = new ScreenshotViewModel(client, () => Current(), new InlineDispatcher());
+        var vm = new ConsoleViewModel(client, () => Current(), new InlineDispatcher());
         vm.Activate();
 
         await vm.CaptureCommand.ExecuteAsync(null);
 
-        Assert.Equal(ScreenshotViewModel.CaptureState.Failed, vm.State);
+        Assert.Equal(ConsoleViewModel.CaptureState.Failed, vm.State);
         Assert.True(vm.IsFailed);
         Assert.Contains("截图超时（10 秒）", vm.FailureText);
     }
@@ -410,10 +513,10 @@ public class ScreenshotViewModelTests
     public void Capture_NoDevice_DisabledCommand()
     {
         var client = new FakeSidecarClient();
-        var vm = new ScreenshotViewModel(client, () => null, new InlineDispatcher());
+        var vm = new ConsoleViewModel(client, () => null, new InlineDispatcher());
         vm.Activate();
 
-        Assert.False(vm.HasDevice);
+        Assert.False(vm.HasUsableDevice);
         Assert.False(vm.CaptureCommand.CanExecute(null));
     }
 
@@ -422,7 +525,7 @@ public class ScreenshotViewModelTests
     {
         var client = new FakeSidecarClient();
         var slow = new BlockingClient(client);
-        var vm = new ScreenshotViewModel(slow, () => Current(), new InlineDispatcher());
+        var vm = new ConsoleViewModel(slow, () => Current(), new InlineDispatcher());
         vm.Activate();
 
         var captureTask = vm.CaptureCommand.ExecuteAsync(null);
@@ -436,7 +539,7 @@ public class ScreenshotViewModelTests
         vm.CancelCommand.Execute(null);
         await captureTask.WaitAsync(TimeSpan.FromSeconds(2));
 
-        Assert.Equal(ScreenshotViewModel.CaptureState.Idle, vm.State);
+        Assert.Equal(ConsoleViewModel.CaptureState.Idle, vm.State);
         Assert.Null(vm.FailureText);
     }
 
@@ -447,8 +550,8 @@ public class ScreenshotViewModelTests
         {
             Replies = { ["screen.capture"] = """{"id":"scr_1","serial":"a","width":1,"height":1,"bytes":1,"tookMs":1,"takenAt":"","source":"client","png":"AA=="}""" },
         };
-        var vm = new ScreenshotViewModel(client, () => Current(), new InlineDispatcher());
-        Assert.Equal(ScreenshotViewModel.CaptureState.Idle, vm.State);
+        var vm = new ConsoleViewModel(client, () => Current(), new InlineDispatcher());
+        Assert.Equal(ConsoleViewModel.CaptureState.Idle, vm.State);
         Assert.False(vm.IsCapturing);
         Assert.False(vm.IsFailed);
         Assert.False(vm.HasImage);
@@ -477,6 +580,23 @@ public class ScreenshotViewModelTests
 #pragma warning restore CS0067
 
         public IObservable<DeviceChangeEvent> DeviceEvents => inner.DeviceEvents;
+
+        public IObservable<CommandEvent> CommandEvents => inner.CommandEvents;
+
+        public IObservable<LogcatEventPayload> LogcatEvents => inner.LogcatEvents;
+
+        public IObservable<PairingEvent> PairingEvents => inner.PairingEvents;
+
+        public IObservable<FileTransfer> TransferEvents => inner.TransferEvents;
+
+        public IObservable<ActivityEvent> ActivityEvents => inner.ActivityEvents;
+
+        public IObservable<HubStatus> HubEvents => inner.HubEvents;
+
+        public IObservable<AdbEnv> EnvEvents => inner.EnvEvents;
+
+        public Task<(T? Data, SidecarError? Warning)> RequestWithWarningAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null) =>
+            inner.RequestWithWarningAsync<T>(channel, payload, cancellationToken, timeout);
 
         public async Task<T> RequestAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
         {
@@ -513,7 +633,12 @@ public class SettingsViewModelTests
     {
         var client = new FakeSidecarClient
         {
-            Replies = { ["settings.get"] = """{"adbPath":"D:\\tools\\adb.exe","locale":"zh-CN","lastSerial":"a","hubPort":null,"rememberLastDevice":true}""" },
+            Replies =
+            {
+                // 批次③：adb 路径展示来自 env.detect 的 AdbEnv（PageSpec §4.10 区块 A）
+                ["settings.get"] = """{"adbPath":"D:\\tools\\adb.exe","locale":"zh-CN","lastSerial":"a","hubPort":null,"rememberLastDevice":true}""",
+                ["env.detect"] = """{"ok":true,"path":"D:\\tools\\adb.exe","version":"34.0.0","source":"manual"}""",
+            },
         };
         var settings = new SettingsService(client);
         var vm = new SettingsViewModel(client, settings, _ => { }, new InlineDispatcher());
@@ -530,13 +655,17 @@ public class SettingsViewModelTests
     {
         var client = new FakeSidecarClient
         {
-            Replies = { ["settings.get"] = """{"adbPath":null,"locale":"zh-CN","lastSerial":null,"hubPort":null,"rememberLastDevice":true}""" },
+            Replies =
+            {
+                ["settings.get"] = """{"adbPath":null,"locale":"zh-CN","lastSerial":null,"hubPort":null,"rememberLastDevice":true}""",
+                ["env.detect"] = """{"ok":true,"path":null,"version":"34.0.0","source":"path"}""",
+            },
         };
         var vm = new SettingsViewModel(client, new SettingsService(client), _ => { }, new InlineDispatcher());
 
         await vm.ActivateAsync();
 
-        Assert.Equal(SettingsViewModel.AdbPathAutoDetect, vm.AdbPathDisplay);
+        Assert.Equal(SettingsViewModel.AdbPathAutoDetect, vm.AdbPathDisplay); // env.path null → 自动探测
     }
 
     [Fact]
@@ -562,14 +691,15 @@ public class ShellViewModelTests
             Replies = { ["devices.list"] = """[{"serial":"a","state":"device","transport":"usb","connectionMode":"usb","model":"Pixel 8","product":"shiba"}]""" },
         };
         var devices = new DeviceListViewModel(client, new InlineDispatcher());
-        var shell = new ShellViewModel(devices);
+        var activity = new ActivityViewModel(client, new InlineDispatcher(), _ => "Pixel 8", _ => null);
+        var shell = new ShellViewModel(devices, activity);
         Assert.Equal("adbdeck", shell.WindowTitle);
 
         await devices.ActivateAsync();
         devices.SelectedDevice = devices.Devices.Single().Device;
 
         Assert.NotNull(shell.CurrentDevice);
-        Assert.Equal("adbdeck — Pixel 8", shell.WindowTitle);
+        Assert.Equal("Pixel 8 — adbdeck", shell.WindowTitle);
     }
 }
 

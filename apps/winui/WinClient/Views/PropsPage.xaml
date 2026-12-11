@@ -4,107 +4,355 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:bm="using:Adbdeck.WinClient.Helpers"
+    xmlns:c="using:Adbdeck.WinClient.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:Adbdeck.WinClient.Views"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:Adbdeck.WinClient.ViewModels"
     NavigationCacheMode="Disabled"
     mc:Ignorable="d">
 
-    <!-- 系统属性页（PageSpec §4.3）：刷新 + 过滤框；常见属性区置顶（默认展开）+ 13 组折叠（默认全收）；
-         行 = 中文名 + 键（次要色）+ 值（等宽可复制）。 -->
-    <Grid Padding="20,12,20,12" RowSpacing="8">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <Page.Resources>
+        <!-- 键值行（原 .kv__row）：标签列定宽，值列可折行 -->
+        <Style x:Key="KvRow" TargetType="Grid">
+            <Setter Property="MinHeight" Value="33" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="ColumnSpacing" Value="12" />
+        </Style>
 
-        <!-- 工具栏 -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
-            <Button Command="{x:Bind ViewModel.RefreshCommand, Mode=OneWay}" Content="刷新" />
-            <TextBox
-                Width="260"
-                PlaceholderText="按中文名、属性名或值过滤"
-                Text="{x:Bind ViewModel.FilterText, Mode=TwoWay}" />
-            <ProgressRing
-                Width="20"
-                Height="20"
-                IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
-            <!-- 加载失败文案（错误码透传，WC-06） -->
-            <TextBlock
-                Foreground="{ThemeResource FailureTextBrush}"
-                Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}"
-                VerticalAlignment="Center"
-                TextWrapping="Wrap" />
-        </StackPanel>
+        <!-- 分组标题行：箭头 + 标题 + 条数；过滤中一律展开、标题不可点（观感不变） -->
+        <DataTemplate x:Key="PropHeadTemplate" x:DataType="vm:PropHeadItem">
+            <Button
+                Click="SectionToggle_Click"
+                IsEnabled="{x:Bind bm:BindX.Not(Section.ForceOpen), Mode=OneWay}"
+                Style="{StaticResource SectionHead}"
+                Tag="{x:Bind Section}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TertiaryTextBrush}"
+                        Glyph="{x:Bind bm:BindX.CaretGlyph(Section.IsOpen), Mode=OneWay}" />
+                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{x:Bind Section.Title}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TertiaryTextBrush}"
+                        Text="{x:Bind Section.CountText}" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
 
-        <Grid Grid.Row="1">
-            <!-- 空态两种文案（PageSpec §4.3） -->
-            <StackPanel
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Spacing="4"
-                Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.HasEmptyText), Mode=OneWay}">
+        <!-- 属性行：中文名是主文字，键名紧跟其后（次要色）；值等宽、可选中复制 -->
+        <DataTemplate x:Key="PropRowTemplate" x:DataType="vm:PropRowItem">
+            <Grid
+                Padding="12,0"
+                ColumnSpacing="12"
+                ToolTipService.ToolTip="{x:Bind Row.Value}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="3*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="10">
+                    <TextBlock
+                        Text="{x:Bind Row.DisplayName}"
+                        TextTrimming="CharacterEllipsis"
+                        Visibility="{x:Bind bm:BindX.ToVisibility(Row.HasLabel)}" />
+                    <TextBlock
+                        FontFamily="{ThemeResource MonoFont}"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        Foreground="{x:Bind bm:BindX.KeyBrush(Row.HasLabel)}"
+                        Text="{x:Bind Row.Key}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
                 <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    FontFamily="{ThemeResource MonoFont}"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    IsTextSelectionEnabled="True"
+                    Text="{x:Bind Row.Value}"
+                    TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+
+        <local:PropTemplateSelector
+            x:Key="PropTemplates"
+            HeadTemplate="{StaticResource PropHeadTemplate}"
+            RowTemplate="{StaticResource PropRowTemplate}" />
+    </Page.Resources>
+
+    <!-- 设备详情页（对照原客户端 DeviceDetailView，文档型整页滚动）：返回胶囊 + 操作 → 头卡（身份 / 接入操作 / 芯片）
+         → 设备概要（两张键值表）→ 系统属性（井面内的扁平虚拟列表：常见属性置顶展开，13 组默认全收）。 -->
+    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="20,16,20,20" Spacing="14">
+
+            <!-- 顶部：返回设备列表 + 重新读取 / 设为当前设备 -->
+            <Grid>
+                <Button
+                    HorizontalAlignment="Left"
+                    Click="Back_Click"
+                    Content="返回设备列表"
+                    Style="{StaticResource BackLink}" />
+                <StackPanel
+                    HorizontalAlignment="Right"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button Command="{x:Bind ViewModel.RefreshCommand, Mode=OneWay}" Content="重新读取" />
+                    <Button
+                        Click="SetCurrent_Click"
+                        Content="设为当前设备"
+                        IsEnabled="{x:Bind bm:BindX.Not(ViewModel.IsDetailCurrent), Mode=OneWay}"
+                        Style="{StaticResource ButtonPrimary}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 读取失败 -->
+            <Border Style="{StaticResource BannerError}" Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.ErrorText), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="14"
+                        Foreground="{ThemeResource ErrorBrush}"
+                        Glyph="&#xE783;" />
+                    <TextBlock
+                        MaxWidth="720"
+                        VerticalAlignment="Center"
+                        Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- 设备已不在线 -->
+            <StackPanel
+                Margin="0,36,0,36"
+                HorizontalAlignment="Center"
+                Spacing="6"
+                Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.ShowOffline), Mode=OneWay}">
+                <TextBlock
+                    MaxWidth="560"
                     HorizontalAlignment="Center"
-                    Foreground="{ThemeResource SecondaryTextBrush}"
-                    Text="{x:Bind ViewModel.EmptyText, Mode=OneWay}" />
+                    Style="{StaticResource TextBody}"
+                    Text="设备已不在线"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Button
+                    Margin="0,6,0,0"
+                    HorizontalAlignment="Center"
+                    Click="Back_Click"
+                    Content="返回设备列表" />
             </StackPanel>
 
-            <!-- 分组列表：常见属性展开 + 分组折叠 -->
-            <ItemsControl
-                ItemsSource="{x:Bind ViewModel.Sections, Mode=OneWay}"
-                Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.HasSections), Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:PropSection">
-                        <Expander
-                            Margin="0,0,0,6"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
-                            <Expander.Header>
-                                <TextBlock FontWeight="SemiBold" Text="{x:Bind Header, Mode=OneWay}" />
-                            </Expander.Header>
-                            <ItemsControl ItemsSource="{x:Bind Rows, Mode=OneWay}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:PropRow">
-                                        <Grid Padding="8,4" ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="220" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock
-                                                Grid.Column="0"
-                                                VerticalAlignment="Center"
-                                                Text="{x:Bind DisplayName, Mode=OneWay}"
-                                                TextTrimming="CharacterEllipsis" />
-                                            <!-- 键（次要色） -->
-                                            <TextBlock
-                                                Grid.Column="1"
-                                                VerticalAlignment="Center"
-                                                FontFamily="{ThemeResource MonoFont}"
-                                                FontSize="12"
-                                                Foreground="{ThemeResource SecondaryTextBrush}"
-                                                Text="{x:Bind Key, Mode=OneWay}"
-                                                TextTrimming="CharacterEllipsis" />
-                                            <!-- 值（等宽可复制） -->
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    FontFamily="{ThemeResource MonoFont}"
-                                                    FontSize="12"
-                                                    IsTextSelectionEnabled="True"
-                                                    Text="{x:Bind Value, Mode=OneWay}"
-                                                    TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Expander>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </Grid>
-    </Grid>
+            <StackPanel Spacing="14" Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsDetailOnline), Mode=OneWay}">
+
+                <!-- 头卡：身份 + 接入操作 + 芯片行 -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                Orientation="Horizontal"
+                                Spacing="14">
+                                <TextBlock
+                                    FontSize="17"
+                                    FontWeight="SemiBold"
+                                    Text="{x:Bind ViewModel.DetailName, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <!-- 序列号：点击复制 -->
+                                <Button
+                                    Padding="0"
+                                    Click="CopySerial_Click"
+                                    Style="{StaticResource ButtonLink}"
+                                    ToolTipService.ToolTip="复制">
+                                    <TextBlock
+                                        MaxWidth="360"
+                                        Style="{StaticResource TextMonoSecondary}"
+                                        Text="{x:Bind ViewModel.DetailDisplaySerial, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="6">
+                                <StackPanel
+                                    HorizontalAlignment="Right"
+                                    Orientation="Horizontal"
+                                    Spacing="8">
+                                    <Button
+                                        Click="Tcpip_Click"
+                                        Content="切换到 TCP 端口…"
+                                        Style="{StaticResource ButtonPrimary}"
+                                        Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.CanDetailTcpip), Mode=OneWay}" />
+                                    <Button Click="PairNew_Click" Content="配对新设备…" />
+                                    <Button
+                                        Click="Disconnect_Click"
+                                        Content="断开无线设备"
+                                        Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsDetailTcp), Mode=OneWay}" />
+                                    <Button
+                                        Click="SwitchUsb_Click"
+                                        Content="切回 USB"
+                                        Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsDetailTcp), Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource TextHint}"
+                                    Text="设备会先消失再出现"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.CanDetailTcpip), Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                        <!-- 芯片行（对照原客户端 DeviceDetailView 的 .chips）：状态标签 + 描线芯片（传输 / 连接方式 / 产品）+「当前」；
+                             连接方式在这里是不着色的描线芯片，彩色标签只出现在当前设备条与已配对设备处（原客户端同款） -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:Pill Text="{x:Bind ViewModel.DetailStateLabel, Mode=OneWay}" Tone="{x:Bind ViewModel.DetailStateTone, Mode=OneWay}" />
+                            <c:Pill Text="{x:Bind ViewModel.DetailTransportLabel, Mode=OneWay}" />
+                            <c:Pill Text="{x:Bind ViewModel.DetailModeLabel, Mode=OneWay}" />
+                            <c:Pill Text="{x:Bind ViewModel.DetailProductDisplay, Mode=OneWay}" />
+                            <c:Pill Tone="Accent" Text="当前" Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsDetailCurrent), Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 设备概要：两张键值表并排 -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Style="{StaticResource TextCardTitle}" Text="设备概要" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource KvTable}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="型号" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind ViewModel.SummaryModel, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource BorderBrush}" />
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="Android 版本" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind ViewModel.SummaryAndroid, Mode=OneWay}" />
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource BorderBrush}" />
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="分辨率" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" FontFamily="{ThemeResource MonoFont}" FontWeight="SemiBold" Text="{x:Bind ViewModel.SummaryResolution, Mode=OneWay}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource KvTable}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="品牌" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind ViewModel.SummaryBrand, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource BorderBrush}" />
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="SDK 级" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" FontFamily="{ThemeResource MonoFont}" FontWeight="SemiBold" Text="{x:Bind ViewModel.SummarySdk, Mode=OneWay}" />
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource BorderBrush}" />
+                                    <Grid Style="{StaticResource KvRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="产品名" />
+                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" FontFamily="{ThemeResource MonoFont}" FontWeight="SemiBold" Text="{x:Bind ViewModel.SummaryProduct, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 系统属性：标题 + 过滤框 + 全部展开 / 折叠；井面内扁平虚拟列表 -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock VerticalAlignment="Center" Style="{StaticResource TextCardTitle}" Text="系统属性" />
+                            <StackPanel
+                                HorizontalAlignment="Right"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <Button
+                                    VerticalAlignment="Center"
+                                    Click="ExpandAll_Click"
+                                    Content="全部展开"
+                                    IsEnabled="{x:Bind bm:BindX.Not(ViewModel.IsFiltering), Mode=OneWay}"
+                                    Style="{StaticResource ButtonLinkSmall}" />
+                                <Button
+                                    VerticalAlignment="Center"
+                                    Click="CollapseAll_Click"
+                                    Content="全部折叠"
+                                    IsEnabled="{x:Bind bm:BindX.Not(ViewModel.IsFiltering), Mode=OneWay}"
+                                    Style="{StaticResource ButtonLinkSmall}" />
+                                <TextBox
+                                    Width="240"
+                                    PlaceholderText="按中文名、属性名或值过滤"
+                                    Text="{x:Bind ViewModel.FilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border
+                            MinHeight="330"
+                            Padding="0,4"
+                            Background="{ThemeResource BgDeepBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                            <Grid>
+                                <TextBlock
+                                    Margin="12,8"
+                                    VerticalAlignment="Top"
+                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                    Text="正在读取设备属性…"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsLoading), Mode=OneWay}" />
+                                <TextBlock
+                                    Margin="12,8"
+                                    VerticalAlignment="Top"
+                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                    Text="{x:Bind ViewModel.EmptyText, Mode=OneWay}"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.HasEmptyText), Mode=OneWay}" />
+                                <ListView
+                                    Height="320"
+                                    ItemContainerStyle="{StaticResource PropListItem}"
+                                    ItemTemplateSelector="{StaticResource PropTemplates}"
+                                    ItemsSource="{x:Bind ViewModel.FlatRows, Mode=OneWay}"
+                                    SelectionMode="None" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
 </Page>

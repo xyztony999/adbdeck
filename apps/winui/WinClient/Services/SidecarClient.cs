@@ -35,8 +35,35 @@ public interface ISidecarClient : IAsyncDisposable
     /// <summary>event.devices 广播流。</summary>
     IObservable<DeviceChangeEvent> DeviceEvents { get; }
 
+    /// <summary>event.command 广播流（终端页三态流式追加，批次②）。</summary>
+    IObservable<CommandEvent> CommandEvents { get; }
+
+    /// <summary>event.logcat 广播流（日志页流式行批，批次②）。</summary>
+    IObservable<LogcatEventPayload> LogcatEvents { get; }
+
+    /// <summary>event.pairing 广播流（配对向导进度与已配对设备刷新端口状态，批次②）。</summary>
+    IObservable<PairingEvent> PairingEvents { get; }
+
+    /// <summary>event.transfer 广播流（文件页传输队列进度，批次③）。</summary>
+    IObservable<FileTransfer> TransferEvents { get; }
+
+    /// <summary>event.activity 广播流（活动流水与截图墙，批次③）。</summary>
+    IObservable<ActivityEvent> ActivityEvents { get; }
+
+    /// <summary>event.hub 广播流（设置页同步通道状态，批次③）。</summary>
+    IObservable<HubStatus> HubEvents { get; }
+
+    /// <summary>event.env 广播流（设置页 adb 环境回显，批次③）。</summary>
+    IObservable<AdbEnv> EnvEvents { get; }
+
     /// <summary>请求-响应：发送请求帧并等待按 id 配对的响应；错误信封 → SidecarException(FailureKind.Envelope)。</summary>
     Task<T> RequestAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null);
+
+    /// <summary>
+    /// 请求-响应（携带 warning）：{ ok, data, warning? } 的 warning 信封（IPC-1「已自动修复但需告知」，
+    /// 如 settings.get 的 CFG_STORE_CORRUPT、mcp.export 的 MCP_NODE_NOT_FOUND）。
+    /// </summary>
+    Task<(T? Data, SidecarError? Warning)> RequestWithWarningAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null);
 
     /// <summary>设备列表（devices.list）。</summary>
     Task<List<Device>> ListDevicesAsync(CancellationToken cancellationToken = default);
@@ -53,6 +80,13 @@ public sealed class SidecarClient : ISidecarClient
     private const string HelloType = "hub.hello";
     private const string WelcomeType = "hub.welcome";
     private const string DeviceEventType = "event.devices";
+    private const string CommandEventType = "event.command";
+    private const string LogcatEventType = "event.logcat";
+    private const string PairingEventType = "event.pairing";
+    private const string TransferEventType = "event.transfer";
+    private const string ActivityEventType = "event.activity";
+    private const string HubEventType = "event.hub";
+    private const string EnvEventType = "event.env";
 
     private readonly Func<SidecarEndpoint?> _readEndpoint;
     private readonly JsonSerializerOptions _json;
@@ -66,7 +100,14 @@ public sealed class SidecarClient : ISidecarClient
     private readonly Action<string>? _log;
 
     private readonly ConcurrentDictionary<long, TaskCompletionSource<WireFrame>> _pending = new();
-    private readonly DeviceEventStream _deviceEvents = new();
+    private readonly EventStream<DeviceChangeEvent> _deviceEvents = new();
+    private readonly EventStream<CommandEvent> _commandEvents = new();
+    private readonly EventStream<LogcatEventPayload> _logcatEvents = new();
+    private readonly EventStream<PairingEvent> _pairingEvents = new();
+    private readonly EventStream<FileTransfer> _transferEvents = new();
+    private readonly EventStream<ActivityEvent> _activityEvents = new();
+    private readonly EventStream<HubStatus> _hubEvents = new();
+    private readonly EventStream<AdbEnv> _envEvents = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private Task _loop = Task.CompletedTask;
@@ -101,6 +142,20 @@ public sealed class SidecarClient : ISidecarClient
     public event Action? Disconnected;
 
     public IObservable<DeviceChangeEvent> DeviceEvents => _deviceEvents;
+
+    public IObservable<CommandEvent> CommandEvents => _commandEvents;
+
+    public IObservable<LogcatEventPayload> LogcatEvents => _logcatEvents;
+
+    public IObservable<PairingEvent> PairingEvents => _pairingEvents;
+
+    public IObservable<FileTransfer> TransferEvents => _transferEvents;
+
+    public IObservable<ActivityEvent> ActivityEvents => _activityEvents;
+
+    public IObservable<HubStatus> HubEvents => _hubEvents;
+
+    public IObservable<AdbEnv> EnvEvents => _envEvents;
 
     public void Start()
     {
@@ -146,6 +201,13 @@ public sealed class SidecarClient : ISidecarClient
         _sendLock.Dispose();
         _lifetime.Dispose();
         _deviceEvents.Complete();
+        _commandEvents.Complete();
+        _logcatEvents.Complete();
+        _pairingEvents.Complete();
+        _transferEvents.Complete();
+        _activityEvents.Complete();
+        _hubEvents.Complete();
+        _envEvents.Complete();
     }
 
     /// <summary>设备列表（devices.list）。</summary>
@@ -153,6 +215,18 @@ public sealed class SidecarClient : ISidecarClient
         RequestAsync<List<Device>>("devices.list", null, cancellationToken);
 
     public async Task<T> RequestAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
+    {
+        var (data, _) = await RequestCoreAsync<T>(channel, payload, cancellationToken, timeout).ConfigureAwait(false);
+        return data!;
+    }
+
+    public async Task<(T? Data, SidecarError? Warning)> RequestWithWarningAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
+    {
+        var (data, warning) = await RequestCoreAsync<T>(channel, payload, cancellationToken, timeout).ConfigureAwait(false);
+        return (data, warning);
+    }
+
+    private async Task<(T? Data, SidecarError? Warning)> RequestCoreAsync<T>(string channel, object? payload, CancellationToken cancellationToken = default, TimeSpan? timeout = null)
     {
         var socket = _socket;
         if (socket is null || socket.State != WebSocketState.Open)
@@ -226,25 +300,27 @@ public sealed class SidecarClient : ISidecarClient
         }
     }
 
-    private T DecodeReply<T>(WireFrame reply)
+    private (T? Data, SidecarError? Warning) DecodeReply<T>(WireFrame reply)
     {
         if (reply.Ok == true)
         {
+            T? data;
             if (typeof(T) == typeof(VoidReply))
             {
-                return (T)(object)new VoidReply();
+                data = (T)(object)new VoidReply();
             }
-
-            if (reply.Data is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } data)
+            else if (reply.Data is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } el)
             {
-                return data.Deserialize<T>(_json)
+                data = el.Deserialize<T>(_json)
                     ?? throw new SidecarException(SidecarException.FailureKind.Envelope, "响应 data 缺失", "SYS_INTERNAL_ERROR");
             }
+            else
+            {
+                // data 为 null / 缺省：仅当 T 可空或为引用类型默认时返回默认（ void 已前置处理）
+                data = default(T) is null ? default : throw new SidecarException(SidecarException.FailureKind.Envelope, "响应 data 缺失", "SYS_INTERNAL_ERROR");
+            }
 
-            // data 为 null / 缺省：仅当 T 可空或为引用类型默认时返回默认（ void 已前置处理）
-            return default(T) is null
-                ? default!
-                : throw new SidecarException(SidecarException.FailureKind.Envelope, "响应 data 缺失", "SYS_INTERNAL_ERROR");
+            return (data, reply.Warning);
         }
 
         var error = reply.Error ?? new SidecarError { Code = "SYS_INTERNAL_ERROR", Message = "响应缺少 error 信封" };
@@ -357,13 +433,14 @@ public sealed class SidecarClient : ISidecarClient
         var buffer = new byte[64 * 1024];
         while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
         {
-            var total = 0;
+            // 一条消息可能分多片到达（截图 PNG、系统属性这类大帧）：每片都要先挪出接收缓冲再收下一片。
+            // 早先把各片记成同一缓冲上的 (offset = 已收字节) 段，第二片起必然越界，整条连接被当成致命错误去重连
+            //（「通道已断开」的根因）。
+            using var message = new MemoryStream();
             WebSocketReceiveResult result;
-            var chunks = new List<ArraySegment<byte>>();
             do
             {
-                var segment = new ArraySegment<byte>(buffer, 0, buffer.Length);
-                result = await socket.ReceiveAsync(segment, ct).ConfigureAwait(false);
+                result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     var code = result.CloseStatus;
@@ -372,7 +449,7 @@ public sealed class SidecarClient : ISidecarClient
                     return;
                 }
 
-                if (total + result.Count > SidecarDiscoveryFile.FrameMaxBytes)
+                if (message.Length + result.Count > SidecarDiscoveryFile.FrameMaxBytes)
                 {
                     // 超过 8 MB：与服务器对非法帧同语义，断开重连（4003 方向）
                     _log?.Invoke("SidecarClient 帧超过 8 MB，断开重连");
@@ -380,13 +457,11 @@ public sealed class SidecarClient : ISidecarClient
                     return;
                 }
 
-                chunks.Add(new ArraySegment<byte>(buffer, total, result.Count));
-                total += result.Count;
+                message.Write(buffer, 0, result.Count);
             }
             while (!result.EndOfMessage);
 
-            var text = Encoding.UTF8.GetString(chunks.SelectMany(c => c).ToArray());
-            HandleFrame(text, generation);
+            HandleFrame(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length), generation);
         }
     }
 
@@ -424,27 +499,111 @@ public sealed class SidecarClient : ISidecarClient
             return;
         }
 
-        // 事件帧：event.devices 广播（兼容 event 包装与裸 payload 两种写法）
-        if (frame.Type == DeviceEventType)
+        // 事件帧广播（兼容 event 包装与裸 payload 两种写法；批次②新增 command / logcat / pairing）
+        var payload = frame.Event is { ValueKind: JsonValueKind.Object } ev
+            ? ev
+            : frame.Payload is { ValueKind: JsonValueKind.Object } pl ? pl : default;
+        if (payload.ValueKind != JsonValueKind.Object)
         {
-            try
+            return;
+        }
+
+        try
+        {
+            switch (frame.Type)
             {
-                var payloadEl = frame.Event is { ValueKind: JsonValueKind.Object } e
-                    ? e
-                    : frame.Payload is { ValueKind: JsonValueKind.Object } p ? p : default;
-                if (payloadEl.ValueKind == JsonValueKind.Object)
-                {
-                    var change = payloadEl.Deserialize<DeviceChangeEvent>(_json);
-                    if (change is not null)
+                case DeviceEventType:
                     {
-                        _deviceEvents.Publish(change);
+                        var change = payload.Deserialize<DeviceChangeEvent>(_json);
+                        if (change is not null)
+                        {
+                            _deviceEvents.Publish(change);
+                        }
+
+                        break;
                     }
-                }
+
+                case CommandEventType:
+                    {
+                        var commandEvent = payload.Deserialize<CommandEvent>(_json);
+                        if (commandEvent is not null)
+                        {
+                            _commandEvents.Publish(commandEvent);
+                        }
+
+                        break;
+                    }
+
+                case LogcatEventType:
+                    {
+                        var logcatEvent = payload.Deserialize<LogcatEventPayload>(_json);
+                        if (logcatEvent is not null)
+                        {
+                            _logcatEvents.Publish(logcatEvent);
+                        }
+
+                        break;
+                    }
+
+                case PairingEventType:
+                    {
+                        var pairingEvent = payload.Deserialize<PairingEvent>(_json);
+                        if (pairingEvent is not null)
+                        {
+                            _pairingEvents.Publish(pairingEvent);
+                        }
+
+                        break;
+                    }
+
+                case TransferEventType:
+                    {
+                        var transfer = payload.Deserialize<FileTransfer>(_json);
+                        if (transfer is not null)
+                        {
+                            _transferEvents.Publish(transfer);
+                        }
+
+                        break;
+                    }
+
+                case ActivityEventType:
+                    {
+                        var activityEvent = payload.Deserialize<ActivityEvent>(_json);
+                        if (activityEvent is not null)
+                        {
+                            _activityEvents.Publish(activityEvent);
+                        }
+
+                        break;
+                    }
+
+                case HubEventType:
+                    {
+                        var hubStatus = payload.Deserialize<HubStatus>(_json);
+                        if (hubStatus is not null)
+                        {
+                            _hubEvents.Publish(hubStatus);
+                        }
+
+                        break;
+                    }
+
+                case EnvEventType:
+                    {
+                        var env = payload.Deserialize<AdbEnv>(_json);
+                        if (env is not null)
+                        {
+                            _envEvents.Publish(env);
+                        }
+
+                        break;
+                    }
             }
-            catch (JsonException ex)
-            {
-                _log?.Invoke($"SidecarClient event.devices 载荷解析失败：{ex.Message}");
-            }
+        }
+        catch (JsonException ex)
+        {
+            _log?.Invoke($"SidecarClient {frame.Type} 载荷解析失败：{ex.Message}");
         }
     }
 
@@ -548,21 +707,25 @@ public sealed class WireFrame
 
     [System.Text.Json.Serialization.JsonPropertyName("error")]
     public SidecarError? Error { get; set; }
+
+    /// <summary>warning 信封（IPC-1：已自动修复但需告知，如 CFG_STORE_CORRUPT）。</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("warning")]
+    public SidecarError? Warning { get; set; }
 }
 
-/// <summary>最小 IObservable 实现（不引 Reactive 包；依赖锁定规则）。</summary>
-internal sealed class DeviceEventStream : IObservable<DeviceChangeEvent>
+/// <summary>最小 IObservable 实现（不引 Reactive 包；依赖锁定规则）。批次②起泛型化：devices / command / logcat / pairing 共用。</summary>
+internal sealed class EventStream<T> : IObservable<T>
 {
     private readonly object _gate = new();
     private readonly List<Subscription> _subscriptions = [];
 
-    public void Publish(DeviceChangeEvent change)
+    public void Publish(T value)
     {
         lock (_gate)
         {
             foreach (var s in _subscriptions.ToArray())
             {
-                s.OnNext(change);
+                s.OnNext(value);
             }
         }
     }
@@ -580,7 +743,7 @@ internal sealed class DeviceEventStream : IObservable<DeviceChangeEvent>
         }
     }
 
-    public IDisposable Subscribe(IObserver<DeviceChangeEvent> observer)
+    public IDisposable Subscribe(IObserver<T> observer)
     {
         ArgumentNullException.ThrowIfNull(observer);
         var sub = new Subscription(this, observer);
@@ -592,9 +755,9 @@ internal sealed class DeviceEventStream : IObservable<DeviceChangeEvent>
         return sub;
     }
 
-    private sealed class Subscription(DeviceEventStream owner, IObserver<DeviceChangeEvent> observer) : IDisposable
+    private sealed class Subscription(EventStream<T> owner, IObserver<T> observer) : IDisposable
     {
-        public void OnNext(DeviceChangeEvent e) => observer.OnNext(e);
+        public void OnNext(T e) => observer.OnNext(e);
 
         public void OnCompleted() => observer.OnCompleted();
 
@@ -611,12 +774,12 @@ internal sealed class DeviceEventStream : IObservable<DeviceChangeEvent>
 public static class ObservableExtensionsCompat
 {
     /// <summary>把事件流转成 .NET 事件风格的订阅（ViewModel 用 Action 订阅更直接）。</summary>
-    public static IDisposable Subscribe(this IObservable<DeviceChangeEvent> source, Action<DeviceChangeEvent> onNext) =>
-        source.Subscribe(new ActionObserver(onNext));
+    public static IDisposable Subscribe<T>(this IObservable<T> source, Action<T> onNext) =>
+        source.Subscribe(new ActionObserver<T>(onNext));
 
-    private sealed class ActionObserver(Action<DeviceChangeEvent> onNext) : IObserver<DeviceChangeEvent>
+    private sealed class ActionObserver<T>(Action<T> onNext) : IObserver<T>
     {
-        public void OnNext(DeviceChangeEvent value) => onNext(value);
+        public void OnNext(T value) => onNext(value);
 
         public void OnError(Exception error)
         {

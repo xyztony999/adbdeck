@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Adbdeck.WinClient.Controls.BrandLogo"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- 品牌 logo：brand/brand.mjs 的 logo.svg 矢量复刻（64 × 64 视图框，父级给 Width / Height 即可等比缩放）。
+         结构：渐变圆角底板 + 白框熄屏 + 紫色徽标（环 + 芯）+ 绿色指令符（折线 chevron + 短横）。 -->
+    <Viewbox Stretch="Uniform">
+        <Canvas Width="64" Height="64">
+            <Rectangle Width="64" Height="64" RadiusX="14" RadiusY="14">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Offset="0" Color="{ThemeResource LogoTileTopColor}" />
+                        <GradientStop Offset="1" Color="{ThemeResource LogoTileBottomColor}" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            <Rectangle
+                Canvas.Left="18"
+                Canvas.Top="11"
+                Width="28"
+                Height="42"
+                Fill="{ThemeResource LogoScreenBrush}"
+                RadiusX="6.5"
+                RadiusY="6.5"
+                Stroke="{ThemeResource LogoFrameBrush}"
+                StrokeThickness="3.8" />
+            <Ellipse
+                Canvas.Left="41.9"
+                Canvas.Top="4.9"
+                Width="10.6"
+                Height="10.6"
+                Fill="{ThemeResource LogoBadgeRingBrush}" />
+            <Ellipse
+                Canvas.Left="43.7"
+                Canvas.Top="6.7"
+                Width="7"
+                Height="7"
+                Fill="{ThemeResource LogoBadgeBrush}" />
+            <Polyline
+                Points="25,26.5 32,33 25,39.5"
+                Fill="{x:Null}"
+                Stroke="{ThemeResource PrimaryBrush}"
+                StrokeEndLineCap="Round"
+                StrokeLineJoin="Round"
+                StrokeStartLineCap="Round"
+                StrokeThickness="4.6" />
+            <Line
+                X1="35.2"
+                X2="40.2"
+                Y1="39.8"
+                Y2="39.8"
+                Stroke="{ThemeResource PrimaryBrush}"
+                StrokeEndLineCap="Round"
+                StrokeStartLineCap="Round"
+                StrokeThickness="4.6" />
+        </Canvas>
+    </Viewbox>
+</UserControl>

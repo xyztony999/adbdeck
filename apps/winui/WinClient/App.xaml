@@ -6,7 +6,16 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <!-- WinUI 控件主题资源（NuGet readme 口径）：未打包自承载下框架默认合并不生效，
+                     须显式合入且置于自定义字典之前 -->
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!-- 品牌令牌 + WinUI 框架主题键覆盖（与原客户端 styles/theme.css 同源） -->
                 <ResourceDictionary Source="ms-appx:///Themes/AppColors.xaml" />
+                <!-- 共享样式：文字阶梯 / 图标 / 容器 / 按钮 / 输入 / 开关 / 表格行 -->
+                <ResourceDictionary Source="ms-appx:///Themes/AppStyles.xaml" />
+                <!-- 带 ControlTemplate 的样式字典（ButtonLink / ButtonDanger / … / TabUnderline，一文件一个，见 AppStyles.xaml 头部）
+                     不在这里合并：只含一个资源的字典在解析期就创建样式并解析主题键，此时应用资源尚未赋值、
+                     看不到 AppColors，启动即崩。统一由 App.xaml.cs 在应用资源就位后按序合入。 -->
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

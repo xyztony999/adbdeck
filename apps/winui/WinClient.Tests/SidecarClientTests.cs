@@ -68,6 +68,32 @@ public class SidecarClientTests
     }
 
     [Fact]
+    public async Task Request_LargeResponseArrivingInFragments_IsReassembledIntact()
+    {
+        // 截图 PNG（base64）、系统属性这类帧远大于 64 KB 的接收缓冲，会分多片到达；
+        // 早先把各片记成同一缓冲上的偏移段，第二片起越界，连接被当成致命错误去重连（「通道已断开」）。
+        using var server = new TestHubServer();
+        var blob = new string('x', 300 * 1024);
+        server.Replies["screen.capture"] = frame => new WireFrame
+        {
+            Type = frame.Type,
+            Id = frame.Id,
+            SentAt = DateTimeOffset.UtcNow.ToString("o"),
+            Ok = true,
+            Data = System.Text.Json.JsonSerializer.SerializeToElement(new { pngBase64 = blob }, TestJson()),
+        };
+        await using var client = new SidecarClient(Options(() => server.Endpoint));
+        client.Start();
+        await WaitUntil(() => client.IsConnected, "未连接");
+
+        var result = await client.RequestAsync<System.Text.Json.JsonElement>("screen.capture", null);
+
+        Assert.Equal(blob.Length, result.GetProperty("pngBase64").GetString()!.Length);
+        await WaitUntil(() => client.IsConnected, "大帧不应断开连接");
+        Assert.Equal(1, server.Connections);
+    }
+
+    [Fact]
     public async Task Request_ErrorEnvelope_ThrowsSidecarExceptionWithContractFields()
     {
         using var server = new TestHubServer();
@@ -122,7 +148,7 @@ public class SidecarClientTests
         await WaitUntil(() => client.IsConnected, "未连接");
 
         await server.BroadcastDeviceEventAsync(
-            """{"kind":"added","device":{"serial":"192.168.20.14:39201","state":"device","transport":"tcp","connectionMode":"wireless_tcpip","model":"Mi 13","product":"fuxi"},"at":"2026-12-10T12:00:00Z"}""");
+            """{"kind":"added","device":{"serial":"192.168.10.14:39201","state":"device","transport":"tcp","connectionMode":"wireless_tcpip","model":"Mi 13","product":"fuxi"},"at":"2026-12-10T12:00:00Z"}""");
 
         await WaitUntil(() => !received.IsEmpty, "event.devices 广播未送达");
         var change = received.First();

@@ -2,9 +2,11 @@
 
   <!--
     WinUI3 客户端（client-winui 批次①）：
-    - unpackaged 自包含：WindowsPackageType=None + WindowsAppSDKSelfContained=true（不依赖商店 / 预装框架）；
+    - unpackaged：WindowsPackageType=None + WindowsAppSDKSelfContained=false（2026-12-11 裁决：WinAppSDK 用机器上的 1.6 运行时，
+      随包则 94 MB；目标机器需装有 Microsoft.WindowsAppRuntime.1.6 与 .NET 8 桌面运行时，缺了启动有官方提示）；
+    - .NET 运行时按框架依赖发布（不打包，发布 39 MB，验收线 60 MB 达标）；node.exe 不随包（同日裁决，要求机器装有 Node）；
     - dotnet build / dotnet test 在仓根 apps/winui 目录级执行（WinClient.sln）；
-    - 发布：dotnet publish -c Release -r win-x64（SelfContained 在此固定）——publish/ 产物不入库（WC-05）。
+    - 发布：dotnet publish -c Release -r win-x64 加 self-contained=false（框架依赖）——publish/ 产物不入库（WC-05）。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -15,7 +17,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- false（2026-12-11 裁决）：WinAppSDK 走机器上装的运行时（需 Microsoft.WindowsAppRuntime.1.6 + .NET 8 桌面运行时，
+         本机两者都有），发布 39 MB（验收线 60 MB 达标）；改 true 则全部随包（94 MB / 连 .NET 165 MB）。 -->
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
     <!-- true：走 Windows App SDK 包内自带的 MSIX/PRI 任务链（tools/net6.0/Microsoft.Build.Msix.dll），
          不依赖 VS AppxPackage 目录下的 Microsoft.Build.Packaging.Pri.Tasks.dll（dotnet CLI-only 机器没有 VS 任务，MSB4062）。
          这同时把 EnableCoreMrtTooling 关掉（MrtCore.PriGen 需 VS 任务），PRI 由包内 WinAppSdk* 任务生成。 -->
@@ -28,23 +32,36 @@
     <Version>0.1.0</Version>
     <Product>adbdeck</Product>
     <AssemblyName>Adbdeck.WinClient</AssemblyName>
+    <!-- 窗口 / 任务栏 / 资源管理器图标（与原客户端同一枚 brand 图标；运行期另由 AppWindow.SetIcon 指到随包的 Assets 副本） -->
+    <ApplicationIcon>Assets\adbdeck.ico</ApplicationIcon>
     <!-- XAML 编译不参与增量部署校验，关闭热重载相关噪声 -->
     <UseRidGraph>true</UseRidGraph>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 依赖已锁定（栈所需四个，不新增）：WindowsAppSDK / SDK.BuildTools / CommunityToolkit.Mvvm；测试侧另见 WinClient.Tests.csproj -->
+    <!-- 窗口图标随包（unpackaged：exe 目录 Assets\adbdeck.ico，AppWindow.SetIcon 用） -->
+    <Content Include="Assets\adbdeck.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 依赖（批次①锁定三个 + 批次②新增 QRCoder，deviations 登记）：WindowsAppSDK / SDK.BuildTools / CommunityToolkit.Mvvm；测试侧另见 WinClient.Tests.csproj -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250602001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7705" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <!-- 批次②：配对向导二维码生成（Services/QrCodeService.cs）。只用 PngByteQRCode 渲染器；
+         TFM 解析到 net6.0-windows 组会带入 System.Drawing.Common（传递依赖，代码不触碰其路径）。 -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
   </ItemGroup>
 
   <!--
-    打包（WC-05 / SKILL §5）——自包含分发物清单：
+    打包（WC-05 / SKILL §5）——自包含分发物清单（批次② W-1 补齐：core dist / ws / sidecar 依赖 / Node 运行时四类目标齐备）：
       1) publish/  ：dotnet publish 产物（exe + Windows App SDK 自包含运行时），不入库；
       2) node/     ：Node 运行时随包（node.exe），SidecarHost 按 <exeDir>/node/node.exe 解析（开发期回退 PATH）；
-      3) sidecar/  ：apps/winui/sidecar/sidecar.js + 依赖 dist，按 <exeDir>/sidecar/sidecar.js 解析（开发期回退仓内 apps/winui/sidecar/）。
-    下面的 CopyNodeRuntimeTarget「复制-ready」：当仓根存在 apps/winui/node/（或 node.exe）时随 publish 复制，不存在时跳过不报错（开发机上 Node 用 PATH 回退）。
+      3) sidecar/  ：apps/winui/sidecar/sidecar.js + lib/**，按 <exeDir>/sidecar/sidecar.js 解析（开发期回退仓内 apps/winui/sidecar/）；
+      4) sidecar/node_modules/@adbdeck/core/：共享核心 dist（CopyCoreDistTarget，零运行时依赖包 = package.json + dist/**）；
+      5) sidecar/node_modules/ws/：hub 服务端唯一的第三方依赖（lib/hub-server.js require('ws')，CopySidecarDepsTarget，批次② W-1 新增）；
+         ws 从仓根 node_modules 取（npm 工作区已锁定 ws 8.23.1，无 optional 依赖需复制）。
+    CopyNodeRuntimeTarget 为「复制-ready」：当仓根存在 apps/winui/node/node.exe 时随 publish 复制，不存在时跳过并告警（开发机上 Node 用 PATH 回退）。
   -->
   <Target Name="CopyNodeRuntimeTarget" AfterTargets="Publish" Condition="Exists('$(MSBuildThisFileDirectory)..\node\node.exe')">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\node\node.exe" DestinationFolder="$(PublishDir)node\" SkipUnchangedFiles="true" />
@@ -58,6 +75,15 @@
     </ItemGroup>
     <Copy SourceFiles="@(_SidecarFiles)" DestinationFiles="@(_SidecarFiles->'$(PublishDir)sidecar\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Message Importance="normal" Text="打包：已复制 sidecar 脚本 → $(PublishDir)sidecar\" />
+  </Target>
+
+  <!-- 批次② W-1：sidecar 第三方依赖（ws）随包——hub 服务端启动即 require('ws')，缺它 sidecar 无法起服务端 -->
+  <Target Name="CopySidecarDepsTarget" AfterTargets="CopySidecarScriptsTarget" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\node_modules\ws\package.json')">
+    <ItemGroup>
+      <_WsFiles Include="$(MSBuildThisFileDirectory)..\..\..\node_modules\ws\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WsFiles)" DestinationFiles="@(_WsFiles->'$(PublishDir)sidecar\node_modules\ws\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Message Importance="normal" Text="打包：已复制 sidecar 依赖 ws → $(PublishDir)sidecar\node_modules\ws\（@(_WsFiles->Count()) 个文件）" />
   </Target>
 
   <!--
@@ -75,20 +101,23 @@
     <Message Importance="normal" Text="打包：已复制 @adbdeck/core dist → $(PublishDir)sidecar\node_modules\@adbdeck\core\（@(_CoreDistFiles->Count()) 个文件）" />
   </Target>
 
-  <!-- 缺料预警：分发机上这两个 Targets 跳过即意味着发布包不完整（开发机 PATH 回退例外） -->
+  <!-- 缺料预警：分发机上这三个 Targets 跳过即意味着发布包不完整（开发机 PATH 回退例外） -->
   <Target Name="WarnIncompletePayload" AfterTargets="Publish">
     <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\node\node.exe')"
              Text="apps/winui/node/node.exe 不存在：发布包不含 Node 运行时（开发机可用 PATH 回退；正式分发前必须补齐，WC-05）。" />
     <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\packages\core\dist\index.js')"
              Text="packages/core/dist/index.js 不存在：发布包不含共享核心 dist（先构建 packages/core 再 publish，WC-05）。" />
+    <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\node_modules\ws\package.json')"
+             Text="仓根 node_modules/ws 不存在：发布包不含 sidecar 依赖 ws，hub 服务端无法启动（先 npm install 再 publish，WC-05）。" />
   </Target>
 
-  <!-- publish 时确保 PRI 文件（resources.pri / Microsoft.UI*.pri）随包复制完整 -->
+  <!-- publish 时确保 PRI 文件（resources.pri / Microsoft.UI*.pri）随包复制完整。
+       非Recursive glob：递归 glob 会把上一轮 publish 目录里的 PRI 再复制进 publish\publish\（嵌套膨胀）。 -->
   <Target Name="CopyPriToPublish" AfterTargets="Publish">
     <ItemGroup>
-      <_PriFiles Include="$(OutDir)**\*.pri" />
+      <_PriFiles Include="$(OutDir)*.pri" Exclude="$(OutDir)publish\**" />
     </ItemGroup>
-    <Copy SourceFiles="@(_PriFiles)" DestinationFiles="@(_PriFiles->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_PriFiles)" DestinationFiles="@(_PriFiles->'$(PublishDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Message Importance="normal" Text="打包：PRI 文件随包复制 → $(PublishDir)（@(_PriFiles->Count()) 个）" />
   </Target>
 

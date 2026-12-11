@@ -3,52 +3,623 @@
     x:Class="Adbdeck.WinClient.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bm="using:Adbdeck.WinClient.Helpers"
+    xmlns:c="using:Adbdeck.WinClient.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:Adbdeck.WinClient.ViewModels"
     mc:Ignorable="d">
 
-    <!-- Shell：侧栏 NavigationView（批次①信息架构：设备 / 截图 / 系统属性 / 设置）+ Frame 导航；
-         ≤ 720 px 时侧栏折叠为汉堡（PaneDisplayMode=Auto，PageSpec §1）。 -->
-    <Grid>
-        <NavigationView
-            x:Name="NavView"
-            PaneDisplayMode="Auto"
-            IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="False"
-            OpenPaneLength="180"
-            SelectionChanged="NavView_SelectionChanged">
-            <NavigationView.MenuItems>
-                <NavigationViewItem Tag="devices" Content="设备" IsSelected="True">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Phone" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="screenshot" Content="截图">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Camera" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="props" Content="系统属性">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Document" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="settings" Content="设置">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Setting" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <!-- 侧栏常驻「已配对设备」区——批次②占位（试点不实现，PageSpec §1） -->
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem Tag="paired" Content="已配对设备" IsEnabled="False">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="People" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.FooterMenuItems>
+    <!-- 外壳（对照原客户端 AppLayout / DeviceSidebar / CurrentDeviceBar）：
+         40px 自绘标题栏（品牌 logo + adb|deck 字标，整条拖拽区，系统控制钮叠右端）；
+         下方 = 280px 常驻侧栏（设备 / 已配对设备 / 分组导航 / 底部环境指示）+ 主区（通道横幅 / 当前设备条 / 路由内容）。
+         两个 Run 必须紧挨着写（之间的空白会被渲染成一个空格）；Run 不继承 TextBlock 的字重与字号，逐个显式写。 -->
+    <Grid Background="{ThemeResource BgBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-            <Frame x:Name="ContentFrame" />
-        </NavigationView>
+        <!-- 标题栏 -->
+        <Grid
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            BorderBrush="{ThemeResource BorderBrush}"
+            BorderThickness="0,0,0,1"
+            Background="{ThemeResource TitleBarBrush}">
+            <StackPanel
+                Margin="12,0,0,0"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="9">
+                <c:BrandLogo Width="20" Height="20" />
+                <TextBlock VerticalAlignment="Center" CharacterSpacing="20"><Run FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextBrush}" Text="adb" /><Run FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryBrush}" Text="deck" /></TextBlock>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ══ 侧栏 ══ -->
+            <Border
+                x:Name="SidebarPane"
+                Grid.Column="0"
+                BorderBrush="{ThemeResource BorderBrush}"
+                BorderThickness="0,0,1,0"
+                GotFocus="SidebarPane_GotFocus">
+                <Grid SizeChanged="Sidebar_SizeChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 设备：分组标题 →「设备列表」入口 → 设备行（点行 = 设为当前设备；「⋯」= 设为当前 / 查看详情 / 断开 / 切回 USB）。
+                         「设备列表」是回到设备页的入口：原客户端的「设备」标题只是文字、进了别的页就没有入口回设备页，按用户要求补菜单项 -->
+                    <StackPanel Grid.Row="0" Padding="8,0">
+                        <Grid Height="36" Padding="8,0">
+                            <TextBlock VerticalAlignment="Center" Style="{StaticResource TextLabel}" Text="设备" />
+                        </Grid>
+                        <RadioButton
+                            Click="NavItem_Click"
+                            GroupName="nav"
+                            IsChecked="{x:Bind Shell.IsDevices, Mode=OneWay}"
+                            Style="{StaticResource NavRow}"
+                            Tag="devices">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsDevices), Mode=OneWay}" Glyph="&#xE772;" Style="{StaticResource IconNav}" />
+                                <TextBlock VerticalAlignment="Center" FontSize="13" Text="设备列表" />
+                            </StackPanel>
+                        </RadioButton>
+                        <TextBlock
+                            Margin="8,0,8,8"
+                            Style="{StaticResource TextDangerSmall}"
+                            Text="{x:Bind Shell.Devices.ListError, Mode=OneWay}"
+                            Visibility="{x:Bind bm:BindX.ToVisibilityText(Shell.Devices.ListError), Mode=OneWay}" />
+                        <ScrollViewer
+                            x:Name="DeviceScroll"
+                            MaxHeight="272"
+                            HorizontalScrollMode="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{x:Bind Shell.Devices.Devices, Mode=OneWay}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:DeviceRow">
+                                        <RadioButton
+                                            Click="SidebarDevice_Click"
+                                            GroupName="sidebar-device"
+                                            HorizontalAlignment="Stretch"
+                                            IsChecked="{x:Bind IsCurrent, Mode=OneWay}"
+                                            Style="{StaticResource DeviceRow}"
+                                            Tag="{x:Bind}">
+                                            <Grid ColumnSpacing="8" PointerEntered="SidebarRow_PointerEntered" PointerExited="SidebarRow_PointerExited">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse
+                                                    Width="8"
+                                                    Height="8"
+                                                    VerticalAlignment="Center"
+                                                    Fill="{x:Bind bm:BindX.StateDotBrush(Device.State), Mode=OneWay}" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock FontSize="13" Text="{x:Bind ModelDisplay, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock
+                                                        Style="{StaticResource TextMonoSecondary}"
+                                                        Text="{x:Bind SerialDisplay, Mode=OneWay}"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        Visibility="{x:Bind bm:BindX.SerialLineVisibility(Device.State), Mode=OneWay}" />
+                                                    <TextBlock
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource WarningBrush}"
+                                                        Text="请在设备上允许 USB 调试"
+                                                        Visibility="{x:Bind bm:BindX.UnauthorizedHintVisibility(Device.State), Mode=OneWay}" />
+                                                </StackPanel>
+                                                <StackPanel
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    Orientation="Horizontal"
+                                                    Spacing="8">
+                                                    <!-- 代理截图圆点（MCP 紫）：非当前设备收到代理截图时出现 -->
+                                                    <Ellipse
+                                                        Width="8"
+                                                        Height="8"
+                                                        VerticalAlignment="Center"
+                                                        Fill="{ThemeResource PurpleSoftBrush}"
+                                                        Visibility="{x:Bind bm:BindX.ToVisibility(HasMcpDot), Mode=OneWay}" />
+                                                    <FontIcon
+                                                        VerticalAlignment="Center"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TertiaryTextBrush}"
+                                                        Glyph="{x:Bind bm:BindX.TransportGlyphOf(Device.Transport), Mode=OneWay}" />
+                                                </StackPanel>
+                                                <Button
+                                                    x:Name="MoreButton"
+                                                    Grid.Column="3"
+                                                    Opacity="{x:Bind bm:BindX.RestOpacity(IsCurrent), Mode=OneWay}"
+                                                    Style="{StaticResource ButtonGhost}"
+                                                    Tag="{x:Bind}">
+                                                    <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                                    <Button.Flyout>
+                                                        <MenuFlyout>
+                                                            <MenuFlyoutItem Click="SidebarSetCurrent_Click" Tag="{x:Bind}" Text="设为当前设备" />
+                                                            <MenuFlyoutItem Click="SidebarDetail_Click" Tag="{x:Bind}" Text="查看详情" />
+                                                            <MenuFlyoutItem Click="SidebarDisconnect_Click" Tag="{x:Bind}" Text="断开" Visibility="{x:Bind bm:BindX.ToVisibility(IsTransportTcp), Mode=OneWay}" />
+                                                            <MenuFlyoutItem Click="SidebarUsb_Click" Tag="{x:Bind}" Text="切回 USB" Visibility="{x:Bind bm:BindX.ToVisibility(IsTransportTcp), Mode=OneWay}" />
+                                                        </MenuFlyout>
+                                                    </Button.Flyout>
+                                                </Button>
+                                            </Grid>
+                                        </RadioButton>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock
+                            Margin="8,2,8,10"
+                            Style="{StaticResource TextSmallSecondary}"
+                            Text="没有发现设备。用 USB 线连接手机并在手机上允许 USB 调试，或配对一台无线设备。"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind bm:BindX.ToVisibility(Shell.Devices.ShowEmpty), Mode=OneWay}" />
+                    </StackPanel>
+
+                    <!-- 已配对设备：点行 = 连接；「⋯」= 连接 / 刷新端口 / 编辑 / 删除 -->
+                    <StackPanel
+                        Grid.Row="1"
+                        Padding="8,4,8,8">
+                        <Grid Height="36" Padding="8,0">
+                            <TextBlock VerticalAlignment="Center" Style="{StaticResource TextLabel}" Text="已配对设备" />
+                            <Button
+                                Padding="0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Click="PairNew_Click"
+                                Style="{StaticResource ButtonLink}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon
+                                        VerticalAlignment="Center"
+                                        FontSize="11"
+                                        Glyph="&#xE710;" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Text="配对新设备" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <TextBlock
+                            Margin="10,2,10,8"
+                            Style="{StaticResource TextDangerSmall}"
+                            Text="{x:Bind Shell.Paired.StoreWarning, Mode=OneWay}"
+                            Visibility="{x:Bind bm:BindX.ToVisibilityText(Shell.Paired.StoreWarning), Mode=OneWay}" />
+                        <ScrollViewer x:Name="PairedScroll" MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{x:Bind Shell.Paired.Items, Mode=OneWay}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PairedDeviceRow">
+                                        <Grid>
+                                            <Button
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                Click="PairedRow_Click"
+                                                Style="{StaticResource PairedRow}"
+                                                Tag="{x:Bind}">
+                                                <!-- 对照原客户端 .paired-row：首行 = 别名 + 连接方式标签 + 忙碌环 + 行菜单；
+                                                     次行整行留给「地址 · 在线 · 上次连接」（间隔点两侧各 2px，280px 侧栏里放得下） -->
+                                                <Grid ColumnSpacing="8" PointerEntered="SidebarRow_PointerEntered" PointerExited="SidebarRow_PointerExited">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Ellipse
+                                                        Width="8"
+                                                        Height="8"
+                                                        VerticalAlignment="Center"
+                                                        Fill="{x:Bind bm:BindX.OnlineDotBrush(Online), Mode=OneWay}" />
+                                                    <Grid Grid.Column="1">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <Grid Grid.Row="0" ColumnSpacing="6">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock
+                                                                Grid.Column="0"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="{x:Bind bm:BindX.BoldWhen(Online), Mode=OneWay}"
+                                                                Text="{x:Bind AliasDisplay, Mode=OneWay}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <c:Pill
+                                                                Grid.Column="1"
+                                                                Padding="6,0"
+                                                                Tone="{x:Bind bm:BindX.ModeTone(View.ConnectionMode), Mode=OneWay}"
+                                                                Text="{x:Bind ModeLabel, Mode=OneWay}" />
+                                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal">
+                                                                <ProgressRing
+                                                                    Width="14"
+                                                                    Height="14"
+                                                                    IsActive="{x:Bind IsBusy, Mode=OneWay}"
+                                                                    Visibility="{x:Bind bm:BindX.ToVisibility(IsBusy), Mode=OneWay}" />
+                                                                <!-- 行菜单：悬停 / 当前 / 键盘聚焦时出现（对照 .paired-row__anchor） -->
+                                                                <Button
+                                                                    x:Name="MoreButton"
+                                                                    Padding="0"
+                                                                    Opacity="0"
+                                                                    Style="{StaticResource ButtonGhost}"
+                                                                    Tag="{x:Bind}">
+                                                                    <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                                                    <Button.Flyout>
+                                                                        <MenuFlyout>
+                                                                            <MenuFlyoutItem Click="PairedConnect_Click" Tag="{x:Bind}" Text="连接" />
+                                                                            <MenuFlyoutItem Click="PairedRefreshPort_Click" Tag="{x:Bind}" Text="刷新端口" />
+                                                                            <MenuFlyoutItem Click="PairedEdit_Click" Tag="{x:Bind}" Text="编辑" />
+                                                                            <MenuFlyoutItem Click="PairedDelete_Click" Tag="{x:Bind}" Text="删除" />
+                                                                        </MenuFlyout>
+                                                                    </Button.Flyout>
+                                                                </Button>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                        <Grid Grid.Row="1" ColumnSpacing="2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" Text="{x:Bind AddressText, Mode=OneWay}" />
+                                                            <TextBlock Grid.Column="1" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" Text="·" />
+                                                            <TextBlock Grid.Column="2" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" Text="{x:Bind OnlineText, Mode=OneWay}" />
+                                                            <TextBlock
+                                                                Grid.Column="3"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource SecondaryTextBrush}"
+                                                                Text="·"
+                                                                Visibility="{x:Bind bm:BindX.ToVisibility(HasLastConnected), Mode=OneWay}" />
+                                                            <TextBlock
+                                                                Grid.Column="4"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource SecondaryTextBrush}"
+                                                                Text="{x:Bind LastConnectedRelative, Mode=OneWay}"
+                                                                TextTrimming="CharacterEllipsis"
+                                                                Visibility="{x:Bind bm:BindX.ToVisibility(HasLastConnected), Mode=OneWay}" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Grid>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+
+                    <!-- 导航：控制台 / 协同 / 其他（当前项 = 舱壁底 + 主文字色加粗 + 左缘绿条；项间不留间距，原 .nav-item 首尾相接） -->
+                    <ScrollViewer
+                        Grid.Row="2"
+                        Padding="8,0,8,4"
+                        HorizontalScrollMode="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Margin="8,7,8,2" Style="{StaticResource TextLabel}" Text="控制台" />
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsConsole, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="console">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsConsole), Mode=OneWay}" Glyph="&#xE722;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="截图与触控" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsApps, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="apps">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsApps), Mode=OneWay}" Glyph="&#xE71D;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="应用" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsFiles, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="files">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsFiles), Mode=OneWay}" Glyph="&#xE8EA;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="文件" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsTerminal, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="terminal">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsTerminal), Mode=OneWay}" Glyph="&#xE756;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="终端" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsLogs, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="logs">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsLogs), Mode=OneWay}" Glyph="&#xE8FD;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="日志" />
+                                </StackPanel>
+                            </RadioButton>
+                            <TextBlock Margin="8,13,8,2" Style="{StaticResource TextLabel}" Text="协同" />
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsActivity, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="activity">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsActivity), Mode=OneWay}" Glyph="&#xE81C;" Style="{StaticResource IconNav}" />
+                                        <TextBlock VerticalAlignment="Center" FontSize="13" Text="活动流水" />
+                                    </StackPanel>
+                                    <!-- 未读角标（红色实心胶囊，&gt;99 显示 99+，进页清零） -->
+                                    <Border
+                                        MinWidth="20"
+                                        Height="20"
+                                        Padding="6,0"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource ErrorBrush}"
+                                        CornerRadius="10"
+                                        Visibility="{x:Bind bm:BindX.ToVisibilityText(Shell.Activity.UnreadBadge), Mode=OneWay}">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextBrush}"
+                                            Text="{x:Bind Shell.Activity.UnreadBadge, Mode=OneWay}" />
+                                    </Border>
+                                </Grid>
+                            </RadioButton>
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsMcp, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="mcp">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsMcp), Mode=OneWay}" Glyph="&#xE71B;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="MCP 接入" />
+                                </StackPanel>
+                            </RadioButton>
+                            <TextBlock Margin="8,13,8,2" Style="{StaticResource TextLabel}" Text="其他" />
+                            <RadioButton
+                                Click="NavItem_Click"
+                                GroupName="nav"
+                                IsChecked="{x:Bind Shell.IsSettings, Mode=OneWay}"
+                                Style="{StaticResource NavRow}"
+                                Tag="settings">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Foreground="{x:Bind bm:BindX.NavIconBrush(Shell.IsSettings), Mode=OneWay}" Glyph="&#xE713;" Style="{StaticResource IconNav}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="设置" />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 底部环境指示：adb 可用（点进设置）/ 在线代理数 -->
+                    <Border
+                        Grid.Row="3"
+                        BorderBrush="{ThemeResource BorderBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="16,8,16,10">
+                        <StackPanel>
+                            <Button
+                                Height="22"
+                                Padding="0"
+                                HorizontalAlignment="Left"
+                                Click="FooterEnv_Click"
+                                Style="{StaticResource ButtonLink}"
+                                ToolTipService.ToolTip="打开设置">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse
+                                        Width="7"
+                                        Height="7"
+                                        VerticalAlignment="Center"
+                                        Fill="{x:Bind bm:BindX.EnvDotBrush(Shell.EnvOk), Mode=OneWay}" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Foreground="{x:Bind bm:BindX.EnvTextBrush(Shell.EnvOk), Mode=OneWay}"
+                                        Text="{x:Bind Shell.EnvStatusText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock
+                                Height="22"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Foreground="{ThemeResource SecondaryTextBrush}"
+                                Text="{x:Bind Shell.AgentsOnlineText, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- ══ 主区 ══ -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- 通道断开横幅：重连成功自动消失 -->
+                <Border
+                    Grid.Row="0"
+                    Margin="14,12,20,0"
+                    Style="{StaticResource Banner}"
+                    Visibility="{x:Bind bm:BindX.ToVisibility(Shell.Devices.ChannelDisconnected), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon
+                            VerticalAlignment="Center"
+                            FontSize="14"
+                            Foreground="{ThemeResource WarningBrush}"
+                            Glyph="&#xE7BA;" />
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontSize="13"
+                            Foreground="{ThemeResource BannerTextBrush}"
+                            Text="通道未连接，正在重试…" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 当前设备条：状态胶囊 · 型号 · 序列号（点击复制）· 传输 · 连接方式 · 操作 -->
+                <Border
+                    Grid.Row="1"
+                    Height="40"
+                    BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid Padding="20,0">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TextSecondary}"
+                            Text="未选择设备"
+                            Visibility="{x:Bind bm:BindX.ToVisibilityNot(Shell.HasCurrentDevice), Mode=OneWay}" />
+                        <Grid ColumnSpacing="10" Visibility="{x:Bind bm:BindX.ToVisibility(Shell.HasCurrentDevice), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <c:Pill
+                                Grid.Column="0"
+                                Text="{x:Bind Shell.CurrentStateLabel, Mode=OneWay}"
+                                Tone="{x:Bind Shell.CurrentStateTone, Mode=OneWay}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                MaxWidth="260"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource TextBodyStrong}"
+                                Text="{x:Bind Shell.CurrentDisplayName, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <Button
+                                Grid.Column="2"
+                                Height="20"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Click="CopySerial_Click"
+                                Style="{StaticResource ButtonLink}"
+                                ToolTipService.ToolTip="复制">
+                                <TextBlock
+                                    MaxWidth="320"
+                                    Style="{StaticResource TextMonoSecondary}"
+                                    Text="{x:Bind Shell.CurrentDisplaySerial, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Button>
+                            <StackPanel
+                                Grid.Column="3"
+                                VerticalAlignment="Center"
+                                Orientation="Horizontal"
+                                Spacing="4">
+                                <FontIcon
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                    Glyph="{x:Bind Shell.CurrentTransportGlyph, Mode=OneWay}" />
+                                <TextBlock VerticalAlignment="Center" Style="{StaticResource TextSecondary}" Text="{x:Bind Shell.CurrentTransportLabel, Mode=OneWay}" />
+                            </StackPanel>
+                            <c:Pill
+                                Grid.Column="4"
+                                Text="{x:Bind Shell.CurrentModeLabel, Mode=OneWay}"
+                                Tone="{x:Bind Shell.CurrentModeTone, Mode=OneWay}"
+                                Visibility="{x:Bind bm:BindX.ToVisibility(Shell.IsCurrentTcp), Mode=OneWay}" />
+                            <StackPanel
+                                Grid.Column="6"
+                                VerticalAlignment="Center"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <Button Click="ViewDetail_Click" Content="查看详情" Style="{StaticResource ButtonSmall}" />
+                                <Button
+                                    Click="BarTcpip_Click"
+                                    Content="切换到 TCP 端口"
+                                    Style="{StaticResource ButtonSmall}"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(Shell.CanTcpip), Mode=OneWay}" />
+                                <Button
+                                    Click="BarDisconnect_Click"
+                                    Content="断开"
+                                    Style="{StaticResource ButtonSmall}"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(Shell.IsCurrentTcp), Mode=OneWay}" />
+                                <Button
+                                    Click="BarUsb_Click"
+                                    Content="切回 USB"
+                                    Style="{StaticResource ButtonSmall}"
+                                    Visibility="{x:Bind bm:BindX.ToVisibility(Shell.IsCurrentTcp), Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- 路由内容（可聚焦但不画焦点框：启动时的初始焦点挪到这里，见 MainWindow.ClearInitialFocus） -->
+                <Frame
+                    x:Name="ContentFrame"
+                    Grid.Row="2"
+                    IsTabStop="True"
+                    UseSystemFocusVisuals="False" />
+
+                <!-- 轻提示（对照原客户端 message toast，落在标题栏下方 24px）：舱壁底 + 细线 + 8px 圆角，实心圆图标 + 文字；
+                     操作结果数秒后自动消失，不接受点击（原 .ant-message 的 pointer-events: none）。
+                     文字 / 色调 / 可见性由 MainWindow.ApplyNotice 同步写，不走 x:Bind（原因见该方法）；
+                     不用系统的 InfoBar：上一条到期关闭的瞬间来了新提示，它会卡成只剩图标和关闭钮的空壳、之后也不再自动消失（真机复现） -->
+                <Border
+                    x:Name="NoticeToast"
+                    Grid.RowSpan="3"
+                    MinHeight="40"
+                    Margin="0,24,0,0"
+                    Padding="12,0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Background="{ThemeResource BgElevatedBrush}"
+                    BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:NoticeIcon
+                            x:Name="NoticeIconCtl"
+                            Width="14"
+                            Height="14"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="NoticeTextBlock"
+                            MaxWidth="600"
+                            VerticalAlignment="Center"
+                            FontSize="14"
+                            Foreground="{ThemeResource TextBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

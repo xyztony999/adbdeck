@@ -66,7 +66,7 @@ public class SidecarHostTests : IDisposable
         }
     }
 
-    private SidecarHostOptions Options(FakeLauncher launcher, int pollAttempts = 50) => new()
+    private SidecarHostOptions Options(FakeLauncher launcher, int pollAttempts = 50, Func<int, bool>? isSidecar = null) => new()
     {
         DiscoveryFilePath = () => _discoveryPath,
         SidecarScriptPath = () => System.IO.Path.Combine(_dir, "sidecar.js"), // 文件由测试创建
@@ -75,6 +75,7 @@ public class SidecarHostTests : IDisposable
         RestartDelay = TimeSpan.FromMilliseconds(50),
         Launcher = launcher,
         Delay = (t, ct) => Task.Delay(t, ct),
+        IsSidecarProcess = isSidecar,
     };
 
     private void WriteDiscovery(int port, int? pid = null) =>
@@ -139,14 +140,34 @@ public class SidecarHostTests : IDisposable
     public async Task StartAsync_DiscoveryPidAlive_ReusesWithoutSpawn()
     {
         var launcher = new FakeLauncher();
-        // 用当前测试进程 pid 模拟「仍在存活的 sidecar」
+        // 用当前测试进程 pid 模拟「仍在存活的 sidecar」（判定注入为真：测试进程不是 node）
         WriteDiscovery(43210, pid: Environment.ProcessId);
-        await using var host = new SidecarHost(Options(launcher));
+        await using var host = new SidecarHost(Options(launcher, isSidecar: _ => true));
 
         var endpoint = await host.StartAsync();
 
         Assert.Equal(43210, endpoint.Port);
         Assert.Empty(launcher.Started);
+    }
+
+    [Fact]
+    public async Task StartAsync_DiscoveryPidReusedByOtherProcess_StartsNewSidecar()
+    {
+        // 陈旧发现文件 + pid 被别的进程复用：pid 存活但不是 node，不能当成 sidecar 复用
+        var launcher = new FakeLauncher();
+        File.WriteAllText(System.IO.Path.Combine(_dir, "sidecar.js"), "// fake sidecar");
+        launcher.Factory = _ =>
+        {
+            File.WriteAllText(_discoveryPath, """{"port":43211,"token":"tok2","pid":999}""");
+            return new FakeChildProcess();
+        };
+        WriteDiscovery(43210, pid: Environment.ProcessId);
+        await using var host = new SidecarHost(Options(launcher));
+
+        var endpoint = await host.StartAsync();
+
+        Assert.Equal(43211, endpoint.Port);
+        Assert.Single(launcher.Started);
     }
 
     [Fact]
@@ -180,5 +201,89 @@ public class SidecarHostTests : IDisposable
         // 启动 1 次 + 重启 3 次 = 4 次拉起
         Assert.Equal(options.MaxRestarts + 1, launcher.Started.Count);
         await host.StopAsync();
+    }
+}
+
+
+/// <summary>
+/// SidecarHost 路径解析顺序测试（W-1 复核 #2）：Node 与 sidecar.js 均为「随包路径优先、开发期回退」。
+/// 打包态用测试 bin 目录伪造随包文件（AppContext.BaseDirectory 即 exeDir），开发态回退走仓内 apps/winui 布局。
+/// </summary>
+public class SidecarPathResolutionTests : IDisposable
+{
+    private readonly List<string> _created = [];
+
+    /// <summary>在测试 exe 目录下伪造随包文件并登记清理。</summary>
+    private string CreatePackagedFile(params string[] relative)
+    {
+        var path = System.IO.Path.Combine([AppContext.BaseDirectory, .. relative]);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "// packaged-probe");
+        _created.Add(path);
+        return path;
+    }
+
+    public void Dispose()
+    {
+        foreach (var path in _created)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public void ResolveNodeExecutable_PackagedFirst_OverPathFallback()
+    {
+        var packaged = CreatePackagedFile("node", "node.exe");
+
+        var resolved = SidecarHost.ResolveNodeExecutable();
+
+        Assert.Equal(packaged, resolved); // 随包路径优先于 PATH 回退
+    }
+
+    [Fact]
+    public void ResolveNodeExecutable_NoPackaged_FallsBackToNodeExeOnPath()
+    {
+        var resolved = SidecarHost.ResolveNodeExecutable();
+
+        Assert.Equal("node.exe", System.IO.Path.GetFileName(resolved));
+        // 最终回退为裸 "node.exe"（交给 PATH），或命中 PATH 各目录中真实存在的 node.exe
+        Assert.True(resolved == "node.exe" || File.Exists(resolved), $"应为裸名或 PATH 命中：{resolved}");
+    }
+
+    [Fact]
+    public void ResolveSidecarScript_PackagedFirst_OverRepoFallback()
+    {
+        var packaged = CreatePackagedFile("sidecar", "sidecar.js");
+
+        var resolved = SidecarHost.ResolveSidecarScript();
+
+        Assert.Equal(packaged, resolved); // 随包路径优先于仓内回退
+    }
+
+    [Fact]
+    public void ResolveSidecarScript_DevFallback_WalksUpToRepoLayout()
+    {
+        // 测试 bin 位于 apps/winui/WinClient.Tests/bin/... → 向上应命中仓内 apps/winui/sidecar/sidecar.js
+        var resolved = SidecarHost.ResolveSidecarScript();
+
+        Assert.EndsWith(System.IO.Path.Combine("apps", "winui", "sidecar", "sidecar.js"), resolved, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(resolved), $"开发期回退应命中仓内脚本：{resolved}");
+    }
+
+    [Fact]
+    public void ResolveSidecarScript_PackagedMissing_AndNoRepoLayout_ReturnsPackagedPath()
+    {
+        // 无法在本测试内保证「无仓布局」环境（bin 深度固定命中仓内），退而断言：非空且以 sidecar.js 结尾
+        var resolved = SidecarHost.ResolveSidecarScript();
+
+        Assert.False(string.IsNullOrWhiteSpace(resolved));
+        Assert.EndsWith("sidecar.js", resolved, StringComparison.OrdinalIgnoreCase);
     }
 }

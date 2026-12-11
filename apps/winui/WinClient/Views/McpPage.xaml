@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Adbdeck.WinClient.Views.McpPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bm="using:Adbdeck.WinClient.Helpers"
+    xmlns:c="using:Adbdeck.WinClient.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:Adbdeck.WinClient.ViewModels"
+    NavigationCacheMode="Disabled"
+    mc:Ignorable="d">
+
+    <Page.Resources>
+        <!-- 注册状态行：勾选 / 工具 / 状态（+ stale 附注）/ 配置文件（+ 当前条目 / 应有条目 / 失败原因）/ 上次注册 / 操作 -->
+        <DataTemplate x:Key="McpRowTemplate" x:DataType="vm:McpRow">
+            <Grid
+                MinHeight="56"
+                Padding="16,10"
+                ColumnSpacing="12"
+                BorderBrush="{ThemeResource BorderBrush}"
+                BorderThickness="0,0,0,1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="36" />
+                    <ColumnDefinition Width="130" />
+                    <ColumnDefinition Width="150" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="250" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <CheckBox
+                    Grid.Column="0"
+                    MinWidth="0"
+                    VerticalAlignment="Top"
+                    IsChecked="{x:Bind IsSelected, Mode=TwoWay}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Top"
+                    FontWeight="SemiBold"
+                    Text="{x:Bind ToolLabel}" />
+                <StackPanel Grid.Column="2" Spacing="2">
+                    <c:Pill
+                        HorizontalAlignment="Left"
+                        Text="{x:Bind StatusLabel}"
+                        Tone="{x:Bind bm:BindX.McpStatusTone(Status)}" />
+                    <!-- stale：安装路径已变化，需更新 -->
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource WarningBrush}"
+                        Text="{x:Bind StaleHint}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind bm:BindX.ToVisibilityText(StaleHint)}" />
+                </StackPanel>
+                <StackPanel Grid.Column="3" Spacing="2">
+                    <TextBlock
+                        FontFamily="{ThemeResource MonoFont}"
+                        FontSize="12"
+                        Text="{x:Bind ConfigPathDisplay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind ConfigPathDisplay}" />
+                    <!-- 当前条目 -->
+                    <TextBlock
+                        FontFamily="{ThemeResource MonoFont}"
+                        FontSize="12"
+                        Foreground="{ThemeResource SecondaryTextBrush}"
+                        Text="{x:Bind EntryLine}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind EntryLine}"
+                        Visibility="{x:Bind bm:BindX.ToVisibilityText(EntryLine)}" />
+                    <!-- stale 时并列显示应有条目 -->
+                    <TextBlock
+                        FontFamily="{ThemeResource MonoFont}"
+                        FontSize="12"
+                        Foreground="{ThemeResource WarningBrush}"
+                        Text="{x:Bind ExpectedLine}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind ExpectedLine}"
+                        Visibility="{x:Bind bm:BindX.ToVisibility(IsStale)}" />
+                    <!-- failed：行内显示原因 -->
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource FailureTextBrush}"
+                        Text="{x:Bind ErrorText}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind bm:BindX.ToVisibilityText(ErrorText), Mode=OneWay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="4" Spacing="2">
+                    <TextBlock Text="{x:Bind RegisteredAtDisplay}" />
+                    <TextBlock
+                        FontFamily="{ThemeResource MonoFont}"
+                        FontSize="12"
+                        Foreground="{ThemeResource SecondaryTextBrush}"
+                        Text="{x:Bind BackupDisplay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind BackupDisplay}"
+                        Visibility="{x:Bind bm:BindX.DashVisibility(BackupDisplay)}" />
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="5"
+                    VerticalAlignment="Top"
+                    Orientation="Horizontal"
+                    Spacing="4">
+                    <Button
+                        Click="RegisterRow_Click"
+                        Content="{x:Bind ActionText}"
+                        Style="{StaticResource ButtonLinkAccent}"
+                        Tag="{x:Bind}" />
+                    <Button
+                        Click="Export_Click"
+                        Content="导出片段"
+                        Style="{StaticResource ButtonLink}"
+                        Tag="{x:Bind}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+
+    <!-- MCP 接入页（对照原客户端 McpView，文档型整页滚动）：页头（重新检测 / 注册所选工具）+ 说明 + 注册状态表
+         （固定三行 zcode / cursor / codex：勾选 / 工具 / 状态 / 配置文件 / 上次注册 / 操作）。 -->
+    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="20,16,20,20" Spacing="14">
+
+            <!-- 页头 -->
+            <Grid>
+                <TextBlock VerticalAlignment="Center" Style="{StaticResource TextPageTitle}" Text="MCP 接入" />
+                <StackPanel
+                    HorizontalAlignment="Right"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button Command="{x:Bind ViewModel.RefreshCommand, Mode=OneWay}" Content="重新检测" />
+                    <Button
+                        Click="Register_Click"
+                        Content="注册所选工具"
+                        IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}"
+                        Style="{StaticResource ButtonPrimary}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 说明 -->
+            <TextBlock MaxWidth="560" Style="{StaticResource TextProse}" Text="{x:Bind vm:McpViewModel.IntroText}" />
+
+            <!-- 反馈 -->
+            <TextBlock
+                Foreground="{ThemeResource PrimaryBrush}"
+                Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.StatusText), Mode=OneWay}" />
+            <TextBlock
+                Foreground="{ThemeResource FailureTextBrush}"
+                Text="{x:Bind ViewModel.FailureText, Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.FailureText), Mode=OneWay}" />
+
+            <!-- 注册状态表（固定三行） -->
+            <Border Style="{StaticResource CardFlush}">
+                <StackPanel>
+                    <Grid
+                        Height="40"
+                        Padding="16,0"
+                        BorderBrush="{ThemeResource BorderBrush}"
+                        BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="36" />
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="250" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TableHead}"
+                            Text="工具" />
+                        <TextBlock
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TableHead}"
+                            Text="状态" />
+                        <TextBlock
+                            Grid.Column="3"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TableHead}"
+                            Text="配置文件" />
+                        <TextBlock
+                            Grid.Column="4"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TableHead}"
+                            Text="上次注册" />
+                        <TextBlock
+                            Grid.Column="5"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TableHead}"
+                            Text="操作" />
+                    </Grid>
+                    <ItemsControl ItemTemplate="{StaticResource McpRowTemplate}" ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

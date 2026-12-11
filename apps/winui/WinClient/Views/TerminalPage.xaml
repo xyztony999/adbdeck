@@ -1,0 +1,293 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Adbdeck.WinClient.Views.TerminalPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bm="using:Adbdeck.WinClient.Helpers"
+    xmlns:c="using:Adbdeck.WinClient.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:Adbdeck.WinClient.ViewModels"
+    NavigationCacheMode="Disabled"
+    mc:Ignorable="d">
+
+    <Page.Resources>
+        <!-- 输出行：不留内距（井面里的等宽文本）。不悬停高亮靠 ListView.Resources 覆盖 ListViewItemBackground* 主题键 -->
+        <Style x:Key="OutputItem" TargetType="ListViewItem">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </Page.Resources>
+
+    <!-- 终端页（对照原客户端 TerminalView，工作台型撑满）：左井面（输出区 + 底部输入条）+ 右「历史」卡（可收起）。
+         输出区虚拟化：命令回显绿、输出默认色、stderr 红、尾行次要色并带分隔线。 -->
+    <Grid Padding="20,14,20,18" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 页头：标题 + 运行中计数 / 超时提示 -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12">
+            <TextBlock VerticalAlignment="Center" Style="{StaticResource TextPageTitle}" Text="终端" />
+            <Border
+                Padding="6,0"
+                VerticalAlignment="Center"
+                Background="{ThemeResource InfoSoftBrush}"
+                CornerRadius="10"
+                Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.HasRunning), Mode=OneWay}">
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{ThemeResource InfoBrush}"
+                    Text="{x:Bind ViewModel.RunningText, Mode=OneWay}" />
+            </Border>
+            <TextBlock
+                VerticalAlignment="Center"
+                Style="{StaticResource TextSmallSecondary}"
+                Text="{x:Bind ViewModel.TimeoutHint, Mode=OneWay}"
+                Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.TimeoutHint), Mode=OneWay}" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="HistoryColumn" Width="300" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：输出井面 + 输入条 -->
+            <Border
+                Grid.Column="0"
+                Padding="8"
+                Style="{StaticResource Card}">
+                <Grid RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 输出井面（比卡再深一层，对照原 .terminal__out） -->
+                    <Border
+                        Background="{ThemeResource BgDeepBrush}"
+                        BorderBrush="{ThemeResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <Grid>
+
+                    <TextBlock
+                        Margin="12,10"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource SecondaryTextBrush}"
+                        Text="{x:Bind vm:TerminalViewModel.EmptyText}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind bm:BindX.ToVisibilityNot(ViewModel.HasLines), Mode=OneWay}" />
+
+                    <ListView
+                        x:Name="OutputList"
+                        Grid.Row="0"
+                        Margin="0,6"
+                        IsItemClickEnabled="False"
+                        ItemContainerStyle="{StaticResource OutputItem}"
+                        ItemsSource="{x:Bind ViewModel.Lines, Mode=OneWay}"
+                        SelectionMode="None">
+                        <ListView.Resources>
+                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent" />
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="Transparent" />
+                        </ListView.Resources>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TerminalLine">
+                                <Grid Margin="{x:Bind bm:BindX.TerminalLineMargin(Kind)}" Padding="12,0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <!-- 尾行上缘分隔线：把每次命令的输出隔开 -->
+                                    <Rectangle
+                                        Grid.Row="0"
+                                        Height="1"
+                                        Fill="{ThemeResource BorderBrush}"
+                                        Visibility="{x:Bind bm:BindX.TailSeparatorVisibility(Kind)}" />
+                                    <TextBlock
+                                        Grid.Row="1"
+                                        Margin="0,2"
+                                        FontFamily="{ThemeResource MonoFont}"
+                                        FontSize="12"
+                                        FontWeight="{x:Bind bm:BindX.TerminalLineWeight(Kind)}"
+                                        Foreground="{x:Bind bm:BindX.TerminalLineBrushOf(Kind, IsError)}"
+                                        IsTextSelectionEnabled="True"
+                                        Text="{x:Bind Text}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="NoWrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                        </Grid>
+                    </Border>
+
+                    <!-- 门控 / 失败提示（输入条上方） -->
+                    <StackPanel Grid.Row="1" Margin="2,0,2,0" Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource WarningBrush}"
+                            Text="{x:Bind ViewModel.GateBannerText, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.ShowGate), Mode=OneWay}" />
+                        <TextBlock
+                            Foreground="{ThemeResource FailureTextBrush}"
+                            Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.StatusText), Mode=OneWay}" />
+                    </StackPanel>
+
+                    <!-- 输入条：命令（回车运行）| 超时（秒）| 运行 / 取消 -->
+                    <Grid
+                        Grid.Row="2"
+                        Margin="2"
+                        ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            x:Name="CommandBox"
+                            Grid.Column="0"
+                            KeyDown="CommandBox_KeyDown"
+                            PlaceholderText="shell 命令"
+                            Text="{x:Bind ViewModel.CommandText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="6">
+                            <TextBlock VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" Text="超时（秒）" />
+                            <TextBox
+                                x:Name="TimeoutBox"
+                                Width="64"
+                                PlaceholderText="30"
+                                Text="{x:Bind ViewModel.TimeoutText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <!-- 运行常驻可点（运行中未满 4 仍可排队）；取消独立一格不复用 -->
+                        <Button
+                            Grid.Column="2"
+                            Command="{x:Bind ViewModel.RunCommand, Mode=OneWay}"
+                            Content="运行" />
+                        <Button
+                            Grid.Column="3"
+                            Command="{x:Bind ViewModel.CancelCommand, Mode=OneWay}"
+                            Content="取消"
+                            Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.HasRunning), Mode=OneWay}" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 右：历史卡（可收起：收起后输出区占满） -->
+            <Border x:Name="HistoryPanel" Grid.Column="1" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock VerticalAlignment="Center" Style="{StaticResource TextCardTitle}" Text="历史" />
+                        <StackPanel
+                            HorizontalAlignment="Right"
+                            Orientation="Horizontal"
+                            Spacing="4">
+                            <Button
+                                Click="ClearHistory_Click"
+                                Content="清空"
+                                IsEnabled="{x:Bind ViewModel.HasHistory, Mode=OneWay}"
+                                Style="{StaticResource ButtonLinkSmall}" />
+                            <Button
+                                x:Name="HistoryToggleButton"
+                                Click="ToggleHistory_Click"
+                                Content="收起历史"
+                                Style="{StaticResource ButtonLinkSmall}" />
+                        </StackPanel>
+                    </Grid>
+                    <ListView
+                        Grid.Row="1"
+                        IsItemClickEnabled="False"
+                        ItemContainerStyle="{StaticResource TableRowCompact}"
+                        ItemsSource="{x:Bind ViewModel.History, Mode=OneWay}"
+                        SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TerminalHistoryRow">
+                                <Grid RowSpacing="2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Rectangle
+                                        Grid.Row="2"
+                                        Height="1"
+                                        Margin="0,8,-8,-6"
+                                        Fill="{ThemeResource BorderBrush}" />
+                                    <TextBlock
+                                        Grid.Row="0"
+                                        FontFamily="{ThemeResource MonoFont}"
+                                        Text="{x:Bind CommandPreview}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <Button
+                                        Grid.Row="0"
+                                        Grid.Column="1"
+                                        Margin="4,0,0,0"
+                                        Padding="6,0"
+                                        Click="Rerun_Click"
+                                        Content="重跑"
+                                        Style="{StaticResource ButtonLink}" />
+                                    <StackPanel
+                                        Grid.Row="1"
+                                        Grid.ColumnSpan="2"
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                        <c:Pill
+                                            Padding="6,0"
+                                            Tone="{x:Bind bm:BindX.CommandToneOf(IsOk, IsBad), Mode=OneWay}"
+                                            Text="{x:Bind StatusLabel, Mode=OneWay}" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource SecondaryTextBrush}"
+                                            Text="{x:Bind DurationText, Mode=OneWay}" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource SecondaryTextBrush}"
+                                            Text="{x:Bind StartedAtText, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 历史收起后的展开入口（落在井面右上角之上） -->
+        <Button
+            x:Name="HistoryExpandButton"
+            Margin="0,8,16,0"
+            Padding="8,0"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Click="ToggleHistory_Click"
+            Content="展开历史"
+            Style="{StaticResource ButtonLinkSmall}"
+            Visibility="Collapsed" />
+    </Grid>
+</Page>

@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Adbdeck.WinClient.Views.LogsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bm="using:Adbdeck.WinClient.Helpers"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:Adbdeck.WinClient.ViewModels"
+    NavigationCacheMode="Disabled"
+    mc:Ignorable="d">
+
+    <Page.Resources>
+        <!-- 日志行：紧凑等宽文本。不悬停高亮靠 ListView.Resources 覆盖 ListViewItemBackground* 主题键（ListViewItem 没有可设的 Background* 属性） -->
+        <Style x:Key="LogItem" TargetType="ListViewItem">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </Page.Resources>
+
+    <!-- 日志页（对照原客户端 LogsView，工作台型撑满）：页头（状态 / 清屏 / 自动滚动 / 开始·停止）+ 过滤行
+         （最低级别 / 标签 / 进程 / 关键字，300 ms 防抖）+ 井面表（时间 / PID / 级别 / 标签 / 内容；尾部 2 000 行）。 -->
+    <Grid Padding="20,14,20,18" RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 页头 -->
+        <Grid Grid.Row="0">
+            <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                <TextBlock VerticalAlignment="Center" Style="{StaticResource TextPageTitle}" Text="日志" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource TextSmallSecondary}"
+                    Text="{x:Bind ViewModel.StatusLine, Mode=OneWay}" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource WarningBrush}"
+                    Text="{x:Bind ViewModel.GateBannerText, Mode=OneWay}"
+                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.ShowGate), Mode=OneWay}" />
+            </StackPanel>
+            <StackPanel
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="8">
+                <Button Click="ClearScreen_Click" Content="清屏" />
+                <ToggleSwitch
+                    Toggled="AutoScroll_Toggled"
+                    IsOn="{x:Bind ViewModel.AutoScroll, Mode=TwoWay}"
+                    Style="{StaticResource Switch}" />
+                <TextBlock
+                    Margin="0,0,4,0"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    Text="自动滚动" />
+                <Button
+                    Command="{x:Bind ViewModel.StartCommand, Mode=OneWay}"
+                    Content="开始"
+                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsStopped), Mode=OneWay}" />
+                <Button
+                    Command="{x:Bind ViewModel.StopCommand, Mode=OneWay}"
+                    Content="停止"
+                    Style="{StaticResource ButtonDanger}"
+                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsRunning), Mode=OneWay}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 过滤行 -->
+        <Grid Grid.Row="1" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="150" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="180" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ComboBox
+                x:Name="LevelCombo"
+                Grid.Column="0"
+                DisplayMemberPath="Label"
+                ItemsSource="{x:Bind ViewModel.Levels, Mode=OneWay}"
+                PlaceholderText="最低级别"
+                SelectedValue="{x:Bind ViewModel.LevelMin, Mode=TwoWay}"
+                SelectedValuePath="Code" />
+            <TextBox
+                x:Name="TagsBox"
+                Grid.Column="1"
+                FontFamily="{ThemeResource MonoFont}"
+                PlaceholderText="输入 tag 或 tag:level 后回车"
+                Text="{x:Bind ViewModel.TagsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                TextChanged="Filter_TextChanged" />
+            <TextBox
+                x:Name="PidBox"
+                Grid.Column="2"
+                FontFamily="{ThemeResource MonoFont}"
+                PlaceholderText="进程"
+                Text="{x:Bind ViewModel.PidText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                TextChanged="Filter_TextChanged" />
+            <TextBox
+                x:Name="KeywordBox"
+                Grid.Column="3"
+                PlaceholderText="关键字"
+                Text="{x:Bind ViewModel.Keyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                TextChanged="Filter_TextChanged" />
+        </Grid>
+
+        <!-- 日志井面 -->
+        <Border
+            Grid.Row="2"
+            Background="{ThemeResource BgDeepBrush}"
+            BorderBrush="{ThemeResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+            <Grid>
+                <TextBlock
+                    Margin="16,12"
+                    VerticalAlignment="Top"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    Text="{x:Bind ViewModel.EmptyStateText, Mode=OneWay}"
+                    Visibility="{x:Bind bm:BindX.ToVisibility(ViewModel.IsEmpty), Mode=OneWay}" />
+                <TextBlock
+                    Margin="16,12"
+                    VerticalAlignment="Top"
+                    Foreground="{ThemeResource FailureTextBrush}"
+                    Text="{x:Bind ViewModel.FailureText, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind bm:BindX.ToVisibilityText(ViewModel.FailureText), Mode=OneWay}" />
+                <ListView
+                    x:Name="LogsList"
+                    Margin="0,6"
+                    IsItemClickEnabled="False"
+                    ItemContainerStyle="{StaticResource LogItem}"
+                    ItemsSource="{x:Bind ViewModel.Lines, Mode=OneWay}"
+                    SelectionMode="None">
+                    <ListView.Resources>
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="Transparent" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="Transparent" />
+                    </ListView.Resources>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:LogcatRow">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="54" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="170" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Grid.Column="0"
+                                    FontFamily="{ThemeResource MonoFont}"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                    Text="{x:Bind TimeText}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    FontFamily="{ThemeResource MonoFont}"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                    Text="{x:Bind PidText}" />
+                                <!-- 级别徽标：色环 + 级别字母（D 蓝 / I 绿 / W 黄 / E·F 红 / V 灰） -->
+                                <Grid
+                                    Grid.Column="2"
+                                    Width="16"
+                                    Height="16"
+                                    VerticalAlignment="Center">
+                                    <Ellipse Stroke="{x:Bind bm:BindX.LogLevelBrushOf(Level)}" StrokeThickness="1.2" />
+                                    <TextBlock
+                                        Margin="0,-2,0,0"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="9"
+                                        FontWeight="SemiBold"
+                                        Foreground="{x:Bind bm:BindX.LogLevelBrushOf(Level)}"
+                                        Text="{x:Bind Level}" />
+                                </Grid>
+                                <TextBlock
+                                    Grid.Column="3"
+                                    FontFamily="{ThemeResource MonoFont}"
+                                    FontSize="12"
+                                    Text="{x:Bind Tag}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="4"
+                                    FontFamily="{ThemeResource MonoFont}"
+                                    FontSize="12"
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind Message}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

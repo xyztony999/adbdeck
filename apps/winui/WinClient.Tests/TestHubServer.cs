@@ -58,11 +58,15 @@ public sealed class TestHubServer : IDisposable
     public SidecarEndpoint Endpoint => new(Port, Token);
 
     /// <summary>向所有已连接客户端广播 event.devices 帧（event 包装，同 hub 事件帧语义）。</summary>
-    public async Task BroadcastDeviceEventAsync(string json, CancellationToken ct = default)
+    public Task BroadcastDeviceEventAsync(string json, CancellationToken ct = default) =>
+        BroadcastEventAsync("event.devices", json, ct);
+
+    /// <summary>广播任意事件帧（批次②：event.command / event.logcat / event.pairing 路由测试）。</summary>
+    public async Task BroadcastEventAsync(string type, string json, CancellationToken ct = default)
     {
         var frame = new WireFrame
         {
-            Type = "event.devices",
+            Type = type,
             SentAt = DateTimeOffset.UtcNow.ToString("o"),
             Event = JsonDocument.Parse(json).RootElement,
         };

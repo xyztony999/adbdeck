@@ -1,0 +1,76 @@
+<!--
+  带模板的样式各占一个字典文件（由 App.xaml.cs 合并）。
+  原因：同一个 XAML 文件里，不同 ControlTemplate 的 VisualStateGroup / VisualState 不能重名；
+  而 Normal / PointerOver / Pressed / CommonStates 等是控件内置状态名，必须保留。
+  重名时 XamlCompiler 静默退出（MSB3073，无任何诊断），且与页面是否在场、工程属性无关。
+  VisualStateManager.VisualStateGroups 必须是模板根的第一个子节点：写在内容之后时编译器静默丢弃（元素都在，但运行时 GoToState 恒为 false）。
+  RadioButton 的选中态必须放进 x:Name="CheckStates" 的状态组（WinUI 的组名固定），放在 CommonStates 里永远不会激活。
+  两个组各写各的元素：同一个属性若被两组同时写，其中一组退出时会把它恢复成进入前的值，把另一组的效果冲掉。
+-->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- 设备行（原 .dev）：高 40；悬停舱壁底；当前设备 = 绿弱底（悬停不变，选中层压在悬停层上）+ 左缘 2px 绿条 + 型号加粗 -->
+    <Style x:Key="DeviceRow" TargetType="RadioButton" BasedOn="{StaticResource NavRow}">
+        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Padding" Value="14,5,4,5" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid Background="Transparent">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Bg.Background" Value="{ThemeResource BgElevatedBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Bg.Background" Value="{ThemeResource BgHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Presenter.Foreground" Value="{ThemeResource TertiaryTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckStates">
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="ActiveBg.Visibility" Value="Visible" />
+                                        <Setter Target="Presenter.FontWeight" Value="SemiBold" />
+                                        <Setter Target="Bar.Visibility" Value="Visible" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Unchecked" />
+                                <VisualState x:Name="Indeterminate" />
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Bg" Background="Transparent" CornerRadius="6" />
+                        <Border
+                            x:Name="ActiveBg"
+                            Background="{ThemeResource PrimarySoftBrush}"
+                            CornerRadius="6"
+                            Visibility="Collapsed" />
+                        <Border Padding="{TemplateBinding Padding}" CornerRadius="6">
+                            <ContentPresenter x:Name="Presenter" VerticalAlignment="Center" Foreground="{ThemeResource TextBrush}" />
+                        </Border>
+                        <Rectangle
+                            x:Name="Bar"
+                            Width="2"
+                            Margin="0,9,0,9"
+                            HorizontalAlignment="Left"
+                            Fill="{ThemeResource PrimaryBrush}"
+                            RadiusX="1"
+                            RadiusY="1"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>
