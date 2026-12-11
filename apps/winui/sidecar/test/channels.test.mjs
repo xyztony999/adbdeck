@@ -117,22 +117,47 @@ test('settings.get：无 settings.json → 默认值；有 → 读回；损坏 �
   assert.ok(resCorrupt.warning.message.includes('settings.json'));
 });
 
-test('⑥ 未实现通道（契约骨架内与未知）：结构化「批次未实现」信封，连接不断开', async () => {
+test('⑥ 未实现→已实现的边界：批次①占位的 input.tap 现已全量转发；契约外通道仍是结构化错误，连接不断开', async () => {
   const { client } = await startWithClient();
-  const resTap = await client.request('input.tap', { serial: 'S1', x: 1, y: 2 });
-  assert.equal(resTap.ok, false);
-  assert.equal(resTap.error.code, 'SYS_INTERNAL_ERROR');
-  assert.equal(resTap.error.details.channel, 'input.tap');
-  assert.match(resTap.error.message, /批次|未实现/);
+  // input.tap（批次①曾返回「批次未实现」，批次②③起转发核心能力）：成功响应 InputEvent（type=tap）
+  const resTap = await client.request('input.tap', { serial: 'S1', x: 5, y: 6 });
+  assert.equal(resTap.ok, true, `响应：${JSON.stringify(resTap).slice(0, 300)}`);
+  assert.equal(resTap.data.type, 'tap');
+  assert.equal(resTap.data.serial, 'S1');
+  assert.match(resTap.data.id, /^in_/);
 
+  // 契约清单之外的通道：结构化错误信封（SYS_INTERNAL_ERROR + details.channel / reason），不崩溃不断开
   const resUnknown = await client.request('nope.channel');
   assert.equal(resUnknown.ok, false);
   assert.equal(resUnknown.error.code, 'SYS_INTERNAL_ERROR');
   assert.equal(resUnknown.error.details.channel, 'nope.channel');
+  assert.equal(resUnknown.error.details.reason, 'unknown-channel');
 
   // 结构化信封之后连接照常工作
   const resList = await client.request('devices.list');
   assert.equal(resList.ok, true);
+});
+
+test('客户端本地承载通道（dialog.* / clipboard.write / screen.save）：过渡码收窄说明信封，连接不断开', async () => {
+  const { client } = await startWithClient();
+  for (const [channel, payload] of [
+    ['dialog.openFile', { multiple: true }],
+    ['dialog.openDirectory', {}],
+    ['dialog.saveFile', { defaultName: 'x.txt', content: 'hi' }],
+    ['clipboard.write', { text: '片段' }],
+    ['screen.save', { png: 'aGVsbG8=', suggestedName: 'shot.png' }],
+  ]) {
+    const res = await client.request(channel, payload);
+    assert.equal(res.ok, false, `${channel} 应回结构化说明`);
+    // 契约 §2.4 / §5 的模块命名空间过渡码：批次②③后使用收窄到唯一不由 sidecar 承载的一族（复核点 3 口径）
+    assert.equal(res.error.code, 'WINUI_CHANNEL_NOT_IMPLEMENTED');
+    assert.equal(res.error.details.channel, channel);
+    assert.equal(res.error.details.reason, 'host-local-channel');
+    assert.match(res.error.message, /客户端本地/);
+  }
+  // 说明信封不影响连接
+  const res = await client.request('devices.list');
+  assert.equal(res.ok, true);
 });
 
 test('stdout 纪律：整轮通道会话期间 stdout 恒为空，日志只走 stderr（WC-05 同款）', async () => {

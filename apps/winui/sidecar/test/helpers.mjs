@@ -2,6 +2,7 @@
 // - 每个用例 spawn 真 sidecar.js 子进程（node spawn），配置目录指向 mkdtemp 临时目录——绝不写真实用户目录；
 // - 核心执行器经 --runner-module 注入仓内 @adbdeck/core 的 FakeRunner——绝不调用真实 adb、不连真机；
 // - hub 通道经环回 WebSocket（ws，已在仓 node_modules）访问真实 sidecar hub 服务端。
+// - MCP 注册器经注入模块的 homeDir() 指到临时目录内的 home/——绝不触碰真实用户主目录（WC-04）。
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,38 +38,102 @@ export function makeTempDir(label) {
 }
 
 export const DISCOVERY_FILE = 'hub-winui.json';
+/** 无线接入测试的固定地址（FakeRunner 脚本化 connect / pair 的目标； FakeDgram 设备 IP 见 mdns-fixtures 移植段） */
+export const WIRELESS_HOST = '192.168.1.10';
+export const WIRELESS_PORT = 5556;
 
 /**
  * 生成标准 FakeRunner 注入模块（CJS；require 仓内 core dist 的绝对路径，临时目录下无法按包名解析）。
- * 触发文件机制：configDir 下出现 emit-devices.trigger 时，向 track-devices 假长驻进程注入一份设备快照行，
- * 用于从测试进程（sidecar 之外）确定性地驱动 event.devices 广播。
+ * 触发文件机制：configDir 下出现下列触发文件时，向假长驻进程 / FakeDgram 注入脚本化数据，
+ * 用于从测试进程（sidecar 之外）确定性地驱动广播：
+ *   - emit-devices.trigger  → 向 track-devices 假长驻进程注入设备快照（event.devices）
+ *   - logcat-lines.trigger  → 向 -s S1 logcat 假长驻进程注入两行日志（event.logcat）
+ *   - wireless-mdns.trigger → 向打开的 FakeDgram 套接字注入 mDNS 应答（wireless.discover / refreshPort）
+ * @param {object} parts
+ * @param {string} parts.configDir
+ * @param {string} parts.pngBase64
+ * @param {string} [parts.setup] 追加的夹具源码（在本模块作用域内执行：可覆盖 runner 上的脚本、登记自己的触发文件）
  */
-function runnerFixtureSource({ configDir, pngBase64 }) {
+function runnerFixtureSource({ configDir, pngBase64, setup = '' }) {
   return `'use strict';
 // 测试夹具（由 test/helpers.mjs 生成）：注入 FakeRunner + FakeDgram，绝不调用真实 adb / 打开真实 UDP 套接字
 //（P-06；与 packages/core/test/helpers.ts makeRig 的「真实 dgram 永不进入测试」纪律同源）
 const { FakeRunner, FakeDgram } = require(${JSON.stringify(CORE_DIST)});
 const fs = require('node:fs');
 const runner = new FakeRunner();
+// 设备列表是动态的：脚本化 connect / disconnect 改变快照（waitForDevice 的在线判定与 pairedDevices.online 都依赖它）
+const state = { tcpConnected: false };
+const devicesText = () =>
+  [
+    'List of devices attached',
+    'S1 device product:shiba model:Pixel_8 device:usb:1 transport_id:1',
+    ...(state.tcpConnected ? ['${WIRELESS_HOST}:${WIRELESS_PORT} device product:tangorpro model:Pixel_7a device:usb:2 transport_id:2'] : []),
+  ].join('\\n') + '\\n';
+runner.on('devices -l', () => ({ stdout: devicesText() }));
 runner.on('version', () => ({ stdout: 'Android Debug Bridge version 1.0.41\\nVersion 35.0.2\\nInstalled as /fake/adb\\n' }));
-runner.setDevices([{ serial: 'S1', state: 'device', model: 'Pixel 8', product: 'shiba' }]);
 runner.on('-s S1 shell getprop', () => ({
   stdout: '[ro.product.model]: [Pixel 8]\\n[ro.product.brand]: [google]\\n[ro.build.version.release]: [15]\\n[ro.build.version.sdk]: [35]\\n',
 }));
 runner.on('-s S1 shell wm size', () => ({ stdout: 'Physical size: 1080x2400\\n' }));
 const png = Buffer.from(${JSON.stringify(pngBase64)}, 'base64');
 runner.on('-s S1 exec-out screencap -p', () => ({ stdout: new Uint8Array(png) }));
+// 无线接入（IPC 契约 4.4.2「设备」）：pair 的配对码只经 stdin；connect 成功后设备以 tcp 上线
+runner.on('pair ${WIRELESS_HOST}:5555', () => ({ stdout: 'Successfully paired to ${WIRELESS_HOST}:5555\\n' }));
+runner.on('connect ${WIRELESS_HOST}:${WIRELESS_PORT}', () => { state.tcpConnected = true; return { stdout: 'connected to ${WIRELESS_HOST}:${WIRELESS_PORT}\\n' }; });
+runner.on('disconnect ${WIRELESS_HOST}:${WIRELESS_PORT}', () => { state.tcpConnected = false; return { stdout: 'disconnected ${WIRELESS_HOST}:${WIRELESS_PORT}\\n' }; });
+// 应用（core.apps）：pm list / install / uninstall / resolve-activity 脚本化；兜底 handler 返回退出码 0
+runner.on('-s S1 shell pm list packages -3', () => ({ stdout: 'package:com.example.alpha\\npackage:com.example.beta\\n' }));
+runner.on('-s S1 shell cmd package resolve-activity --brief com.example.alpha', () => ({ stdout: 'priority=0 preferredOrder=0\\n  com.example.alpha/.MainActivity\\n' }));
+// shell.run（IPC 契约 4.4.2「命令」）：普通命令回显输出；hang 命令供取消用例
+runner.on('-s S1 shell -T echo hello', () => ({ stdout: 'hello\\n' }));
+runner.on('*', (args) => {
+  const joined = args.join(' ');
+  if (/ (install|uninstall) /.test(joined)) return { stdout: 'Success\\n' };
+  if (/ push /.test(joined)) {
+    return { stdout: '[ 50%] /sdcard/push-src.txt\\n[100%] /sdcard/push-src.txt\\n1 file(s) pushed. 100 bytes in 0.1s\\n' };
+  }
+  if (/ pull /.test(joined)) {
+    return { stdout: '[ 100%] /sdcard/remote.bin\\n1 file(s) pulled. 50 bytes in 0.1s\\n' };
+  }
+  return { exitCode: 0, stdout: '' };
+});
+// shell.run 取消用例：hang 命令（取消经 AbortSignal 立即返回；不取消则 10 s 超时兜底）
+runner.on('-s S1 shell -T sleep long', (args, opts) => ({ hang: true, stdout: '' }));
+
 // event.devices 触发：向 track-devices 假长驻进程注入快照（S1 保留 + 新增 S2 → core 发 added 事件）
 const triggerPath = ${JSON.stringify(join(configDir, 'emit-devices.trigger'))};
+// event.logcat 触发：向 logcat 假长驻进程注入两行（parseLogcatLine 的 -v time 格式）
+const logcatTriggerPath = ${JSON.stringify(join(configDir, 'logcat-lines.trigger'))};
+// wireless 触发：向打开的 FakeDgram 套接字注入 mDNS 应答（下方 DnsWriter 手拼 RFC 1035 报文，
+// 与 packages/core/test/mdns-fixtures.ts 同构、独立于核心实现的交叉验证口径）
+const mdnsTriggerPath = ${JSON.stringify(join(configDir, 'wireless-mdns.trigger'))};
+const injected = new Set();
 const timer = setInterval(() => {
   try {
-    if (!fs.existsSync(triggerPath)) return;
-    clearInterval(timer);
-    for (const p of runner.processes) {
-      if (p.args.includes('track-devices')) {
-        p.emitLine('List of devices attached');
-        p.emitLine('S1 device product:shiba model:Pixel_8 device:usb:1 transport_id:1');
-        p.emitLine('S2 device product:tangorpro model:Pixel_7a device:usb:2 transport_id:2');
+    if (fs.existsSync(triggerPath)) {
+      fs.unlinkSync(triggerPath);
+      for (const p of runner.processes) {
+        if (p.args.includes('track-devices')) {
+          p.emitLine('List of devices attached');
+          p.emitLine('S1 device product:shiba model:Pixel_8 device:usb:1 transport_id:1');
+          p.emitLine('S2 device product:tangorpro model:Pixel_7a device:usb:2 transport_id:2');
+        }
+      }
+    }
+    if (fs.existsSync(logcatTriggerPath)) {
+      fs.unlinkSync(logcatTriggerPath);
+      for (const p of runner.processes) {
+        if (p.args.includes('logcat')) {
+          p.emitLine('12-10 10:00:00.000 D/Alpha( 1234): first log line');
+          p.emitLine('12-10 10:00:00.100 W/Beta( 1234): second log line');
+        }
+      }
+    }
+    if (fs.existsSync(mdnsTriggerPath)) {
+      for (const socket of dgram.open) {
+        if (injected.has(socket)) continue;
+        injected.add(socket);
+        socket.receive(buildConnectResponse());
       }
     }
   } catch {
@@ -76,8 +141,58 @@ const timer = setInterval(() => {
   }
 }, 15);
 timer.unref?.();
+
+${setup}
+
+// ---- mDNS 报文手拼（packages/core/test/mdns-fixtures.ts 的移植子集）----
+function ascii(text) { return Array.from(Buffer.from(text, 'utf8')); }
+const RECORD_TYPES = { A: 1, PTR: 12, TXT: 16, SRV: 33 };
+const CONNECT_NAME = ['_adb-tls-connect', '_tcp', 'local'];
+const HOST_NAME = ['Pixel-8', 'local'];
+const DEVICE_IP = '192.168.1.23';
+function buildMessage({ answers = [], additionals = [] }) {
+  const bytes = [0, 0, 0x84, 0, 0, 0, 0, answers.length, 0, 0, 0, additionals.length];
+  const writeName = (labels) => {
+    for (const label of labels) {
+      const raw = ascii(label);
+      bytes.push(raw.length, ...raw);
+    }
+    bytes.push(0);
+  };
+  const record = (rec) => {
+    writeName(rec.name);
+    const type = RECORD_TYPES[rec.kind];
+    bytes.push((type >> 8) & 0xff, type & 0xff, 0, 1, 0, 0, 0, 120);
+    const lengthAt = bytes.length;
+    bytes.push(0, 0);
+    const start = bytes.length;
+    if (rec.kind === 'PTR') writeName(rec.target);
+    else if (rec.kind === 'SRV') { bytes.push(0, 0, 0, 0, (rec.port >> 8) & 0xff, rec.port & 0xff); writeName(rec.target); }
+    else if (rec.kind === 'A') for (const part of rec.address.split('.')) bytes.push(Number(part));
+    else if (rec.kind === 'TXT') { /* 空 strings */ }
+    const rd = bytes.length - start;
+    bytes[lengthAt] = (rd >> 8) & 0xff;
+    bytes[lengthAt + 1] = rd & 0xff;
+  };
+  for (const rec of answers) record(rec);
+  for (const rec of additionals) record(rec);
+  return Uint8Array.from(bytes);
+}
+function buildConnectResponse() {
+  const service = ['adb-1a2b-3c4d', ...CONNECT_NAME];
+  return buildMessage({
+    answers: [{ kind: 'PTR', name: CONNECT_NAME, target: service }],
+    additionals: [
+      { kind: 'SRV', name: service, port: 37123, target: HOST_NAME },
+      { kind: 'TXT', name: service, strings: [] },
+      { kind: 'A', name: HOST_NAME, address: DEVICE_IP },
+    ],
+  });
+}
+
 const dgram = new FakeDgram();
-module.exports = { createRunner: () => runner, createDgram: () => dgram };
+// MCP 注册器主目录注入：临时目录内的 home/，绝不触碰真实用户主目录（WC-04；生产不传 --runner-module）
+module.exports = { createRunner: () => runner, createDgram: () => dgram, homeDir: () => ${JSON.stringify(join(configDir, 'home'))} };
 `;
 }
 
@@ -85,10 +200,10 @@ const sidecars = [];
 const clients = [];
 const tempDirs = [];
 
-/** 在 configDir 写入标准 FakeRunner 注入模块，返回其路径 */
-export function writeRunnerFixture(configDir) {
+/** 在 configDir 写入标准 FakeRunner 注入模块，返回其路径；setup 为追加到夹具里的源码（见 runnerFixtureSource） */
+export function writeRunnerFixture(configDir, setup = '') {
   const fixturePath = join(configDir, '.runner-fixture.cjs');
-  writeFileSync(fixturePath, runnerFixtureSource({ configDir, pngBase64: Buffer.from(pngBytes(4, 3)).toString('base64') }), 'utf8');
+  writeFileSync(fixturePath, runnerFixtureSource({ configDir, pngBase64: Buffer.from(pngBytes(4, 3)).toString('base64'), setup }), 'utf8');
   return fixturePath;
 }
 
@@ -134,6 +249,8 @@ export async function cleanupAll() {
  * @param {Array<[string, string]>} [options.files] 启动前写入 configDir 的文件（如 settings.json）
  * @param {string[]} [options.extraArgs] 附加 CLI 参数（--quit-after 等）
  * @param {boolean} [options.pipeStdin] stdin 用管道（测 sidecar 的父进程管道监视：child.stdin.end() → 优雅退出）
+ * @param {boolean} [options.pipeStderr] stderr 用管道（测 stderr 管道断开后的自防；日志文本从管道读）
+ * @param {string} [options.runnerSetup] 追加到 FakeRunner 夹具的源码（覆盖设备脚本等；见 writeRunnerFixture）
  * @param {number} [options.discoveryTimeoutMs] 等发现文件的上限（缺省 8000）
  */
 export async function startSidecar(options = {}) {
@@ -142,16 +259,16 @@ export async function startSidecar(options = {}) {
   for (const [name, content] of options.files ?? []) {
     writeFileSync(join(configDir, name), content, 'utf8');
   }
-  const fixturePath = writeRunnerFixture(configDir);
+  const fixturePath = writeRunnerFixture(configDir, options.runnerSetup ?? '');
 
   const stdoutChunks = [];
-  const stderrLines = [];
+  const stderrChunks = [];
   const stderrPath = join(configDir, 'sidecar-stderr.log');
   const stderrFd = openSync(stderrPath, 'a');
   const child = spawn(
     process.execPath,
     [SIDECAR_ENTRY, '--config-dir', configDir, '--runner-module', fixturePath, ...(options.extraArgs ?? [])],
-    { stdio: [options.pipeStdin ? 'pipe' : 'ignore', 'pipe', stderrFd], cwd: SIDECAR_DIR },
+    { stdio: [options.pipeStdin ? 'pipe' : 'ignore', 'pipe', options.pipeStderr ? 'pipe' : stderrFd], cwd: SIDECAR_DIR },
   );
   const handle = {
     child,
@@ -159,6 +276,7 @@ export async function startSidecar(options = {}) {
     configDir,
     stdoutText: () => Buffer.concat(stdoutChunks).toString('utf8'),
     stderrText: () => {
+      if (options.pipeStderr) return Buffer.concat(stderrChunks).toString('utf8');
       try {
         return readFileSync(stderrPath, 'utf8');
       } catch {
@@ -180,6 +298,7 @@ export async function startSidecar(options = {}) {
     },
   };
   child.stdout.on('data', (c) => stdoutChunks.push(c));
+  if (child.stderr) child.stderr.on('data', (c) => stderrChunks.push(c));
   sidecars.push(handle);
 
   // 等到发现文件出现且内容完整可解析（只查存在性会在写入中途读到半个文件）

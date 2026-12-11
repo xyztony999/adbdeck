@@ -1,42 +1,29 @@
-// 通道转发路由（api-client-winui v1.1 §2.4）：hub 通道请求 → 共享核心能力。
-// 单一核心（MC-01 同款）：本文件只做「载荷校验随迁 + 调用核心 + 载荷适配」，不实现任何设备能力的第二版本；
+// 通道转发路由（api-client-winui v1.2 §2.4）：hub 通道请求 → 共享核心能力。
+// 单一核心（MC-01 同款）：本目录只做「载荷校验随迁 + 调用核心 / 服务 + 载荷适配」，不实现任何设备能力的第二版本；
 // 校验风格随迁自 apps/desktop/src/main/ipc/validate.ts（SYS_ARG_INVALID + details.field），
 // 错误归一口径随迁自 shared/result.ts toIpcError（CoreError 原样透传，不新增、不改写——D-C5 / WC-06）。
 //
-// 路由骨架覆盖 device-console-ipc v1.5 §4.4.2 的全部请求通道与 §4.4.3 的 8 个广播通道；
-// 批次①只落地试点 4 个请求通道 + 广播 event.devices（PRD §10），其余通道返回结构化
-// 「批次未实现」错误信封。错误码用既有的 SYS_INTERNAL_ERROR（契约 §5「本模块不新增错误码」——
-// 该码与 Electron shared/result.ts toIpcError 的未知错误归一同码，属 77 码表既有码位；
-// 具体原因走 message 与 details.channel 表达，不占用新码位）。
+// 批次②③收口（D0 v1.1 / PRD §10）：device-console-ipc v1.5 §4.4.2 的全部 49 个请求通道与 §4.4.3 的
+// 8 个广播通道全部落地。批次①的「批次未实现」占位（ChannelNotImplementedError / PILOT_HANDLERS）
+// 移除——全部可路由通道不再返回过渡码 WINUI_CHANNEL_NOT_IMPLEMENTED；该码按路由收窄语义保留给
+// 唯一不由 sidecar 承载的一族（dialog.* / clipboard.write / screen.save，见 lib/handlers/host.js）。
+// 契约清单之外的未知通道回结构化错误信封（既有码 SYS_INTERNAL_ERROR），不断开连接。
 'use strict';
 
-const { argError } = require('@adbdeck/core');
-const { loadSettings } = require('./settings');
-
-/** 「批次未实现」错误：CoreError 形状（code/message/details），码位复用既有的 SYS_INTERNAL_ERROR */
-class ChannelNotImplementedError extends Error {
-  constructor(channel) {
-    super(`通道属于后续批次，尚未实现：${channel}`);
-    this.name = 'ChannelNotImplementedError';
-    this.code = 'SYS_INTERNAL_ERROR';
-    this.details = { channel, reason: 'channel-not-implemented' };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 载荷校验（随迁 validate.ts 的最小必要风格；只校验类型与范围，取值合法性由核心判定）
-// ---------------------------------------------------------------------------
-
-const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-const asRecord = (payload) => (isRecord(payload) ? payload : {});
-const needString = (p, key) => {
-  const v = p[key];
-  if (typeof v !== 'string' || v.length === 0) throw argError(key, `${key} 必填`);
-  return v;
-};
+const { createAppsHandlers } = require('./handlers/apps');
+const { createDevicesHandlers } = require('./handlers/devices');
+const { createEnvSettingsHandlers } = require('./handlers/env-settings');
+const { createFilesHandlers } = require('./handlers/files');
+const { createHostHandlers } = require('./handlers/host');
+const { createLogcatHandlers } = require('./handlers/logcat');
+const { createMcpHandlers } = require('./handlers/mcp');
+const { createPairedDevicesHandlers } = require('./handlers/paired-devices');
+const { createScreenInputHandlers } = require('./handlers/screen-input');
+const { createShellHandlers } = require('./handlers/shell');
+const { createWirelessHandlers } = require('./handlers/wireless');
 
 // ---------------------------------------------------------------------------
-// 通道清单（骨架事实源：device-console-ipc v1.5 §4.4.2 / §4.4.3；批次②③逐通道落地）
+// 通道清单（事实源：device-console-ipc v1.5 §4.4.2 / §4.4.3）
 // ---------------------------------------------------------------------------
 
 /** 全部请求通道（ipc:<名> 去掉 ipc: 前缀），49 个（ipc 契约 v1.5 新增 apps.label） */
@@ -96,92 +83,79 @@ const REQUEST_CHANNELS = [
   'mcp.export',
   // 通道状态
   'hub.status',
-  // 宿主对话框 / 剪贴板（这些通道的承载在客户端进程，sidecar 侧转发结构预留）
+  // 宿主对话框 / 剪贴板（承载在客户端进程，sidecar 回结构化说明——见 lib/handlers/host.js）
   'dialog.openFile',
   'dialog.openDirectory',
   'dialog.saveFile',
   'clipboard.write',
 ];
 
-/** 全部广播通道（sidecar → 客户端），8 个；批次①只有 event.devices */
+/** 全部广播通道（sidecar → 客户端），8 个；批次②③全部启用 */
 const BROADCAST_CHANNELS = ['event.env', 'event.devices', 'event.pairing', 'event.activity', 'event.command', 'event.logcat', 'event.transfer', 'event.hub'];
 
-/** 批次①试点：已实现转发的请求通道 → 处理器（契约 §2.4 试点表 / PRD §10） */
-const PILOT_HANDLERS = {
-  'devices.list': {
-    // 契约 ipc:devices.list：请求载荷无；响应 data: Device[]
-    async run(ctx) {
-      return { data: await ctx.core.devices.list() };
-    },
+/** 未知通道（契约清单之外）的结构化错误：不断开连接（批次①口径，码沿用既有 SYS_INTERNAL_ERROR） */
+const unknownChannelError = (channel) => ({
+  error: {
+    code: 'SYS_INTERNAL_ERROR',
+    message: `未知通道：${channel}（契约清单见 device-console-ipc §4.4.2）`,
+    details: { channel, reason: 'unknown-channel' },
   },
-  'devices.detail': {
-    // 契约 ipc:devices.detail：载荷 { serial }；响应 data: DeviceDetail（label/group 随核心透传）
-    async run(ctx, payload) {
-      const serial = needString(asRecord(payload), 'serial');
-      return { data: await ctx.core.devices.detail(serial) };
-    },
-  },
-  'screen.capture': {
-    // 契约 ipc:screen.capture：载荷 { serial }；响应 data: Screenshot（契约类型 png: Uint8Array）。
-    // JSON 文本帧不携带字节：png 以 base64 字符串传输，字段名保持契约的 png——与客户端镜像
-    // WinClient/Models/Screenshot.cs:41 的 [JsonPropertyName("png")] byte[] Png 对应
-    //（System.Text.Json 原生把 base64 JSON 字符串解码为 byte[]）。
-    // 「Uint8Array ↔ JSON base64 字符串」的传输形态适配待设计侧回写 device-console-ipc §4.4.2
-    // （profiles/ 本目录无权修改；此注释即该适配的登记处，直到契约回写为止）。
-    async run(ctx, payload) {
-      const serial = needString(asRecord(payload), 'serial');
-      const shot = await ctx.core.screen.capture(serial);
-      const { png, ...rest } = shot;
-      const pngBase64 = Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString('base64');
-      return { data: { ...rest, png: pngBase64 } };
-    },
-  },
-  'settings.get': {
-    // 契约 ipc:settings.get：请求载荷无；响应 data: ClientConfig，warning?: CFG_STORE_CORRUPT。
-    // sidecar 侧只读同一份 <configDir>/settings.json（与 Electron 并存期共享读取，写路径随批次②迁移）
-    async run(ctx) {
-      const loaded = loadSettings(ctx.settingsDir);
-      return { data: loaded.data, ...(loaded.warning ? { warning: loaded.warning } : {}) };
-    },
-  },
-};
+});
 
 class ChannelRouter {
   /**
-   * @param {object} options
-   * @param {import('@adbdeck/core').Core} options.core 装配好的核心实例（唯一能力来源）
-   * @param {string} options.settingsDir 客户端配置目录（settings.json 所在）
+   * @param {object} deps 同 apps/desktop IpcDeps 的 sidecar 形态（electron-free）：
+   *   core（CoreManager，.current 取核心实例）/ config（ConfigStore）/ registrar（McpRegistrar）/
+   *   hub（SidecarHubServer）/ sessions（SessionRegistry）/ discoveries（DiscoveryRegistry）/
+   *   broadcast（(channel, payload) => void）/ appInfo / hostname / rebuildCore / now / log
    */
-  constructor(options) {
-    this.core = options.core;
-    this.settingsDir = options.settingsDir;
+  constructor(deps) {
+    this.deps = deps;
+    /** @type {Record<string, (payload: unknown) => Promise<{data?: unknown, warning?: object, error?: object}>>} */
+    this.handlers = {
+      ...createEnvSettingsHandlers(deps),
+      ...createDevicesHandlers(deps),
+      ...createWirelessHandlers(deps),
+      ...createPairedDevicesHandlers(deps),
+      ...createScreenInputHandlers(deps),
+      ...createAppsHandlers(deps),
+      ...createFilesHandlers(deps),
+      ...createShellHandlers(deps),
+      ...createLogcatHandlers(deps),
+      ...createMcpHandlers(deps),
+      ...createHostHandlers(deps),
+    };
+    // 装配完整性自检（迁移源 createIpcHandlers 的 EC-02 同款）：49 通道逐一有 handler、无契约外通道
+    const missing = REQUEST_CHANNELS.filter((c) => !Object.prototype.hasOwnProperty.call(this.handlers, c));
+    if (missing.length > 0) throw new Error(`通道未实现：${missing.join(', ')}`);
+    const extra = Object.keys(this.handlers).filter((c) => !REQUEST_CHANNELS.includes(c));
+    if (extra.length > 0) throw new Error(`契约外通道：${extra.join(', ')}`);
   }
 
-  /** 通道是否在批次①试点清单内 */
+  /** 通道是否有 sidecar 侧转发（契约清单内但客户端本地承载的通道返回 false） */
   isImplemented(channel) {
-    return Object.prototype.hasOwnProperty.call(PILOT_HANDLERS, channel);
+    return Object.prototype.hasOwnProperty.call(this.handlers, channel);
   }
 
-  /** 是否为契约登记的通道（含未落地批次） */
+  /** 是否为契约登记的通道 */
   isKnownChannel(channel) {
     return REQUEST_CHANNELS.includes(channel) || BROADCAST_CHANNELS.includes(channel);
   }
 
   /**
-   * 转发一个通道请求 → 响应载荷 { data, warning? } 或抛错（服务端归一为错误信封）。
-   * 未实现的契约通道与未知通道一律「批次未实现」结构化错误，不断开连接。
+   * 转发一个通道请求 → 响应载荷 { data, warning? }；抛错（服务端归一为错误信封）。
+   * 未知通道回结构化错误信封，不断开连接；通道处理失败同样以错误信封返回（帧层归一）。
+   * handler 统一经 Promise 链调用：同步抛出也归为 rejection → 错误信封，而非 4003 断开。
    */
-  async handle(channel, payload) {
-    const handler = PILOT_HANDLERS[channel];
-    if (!handler) throw new ChannelNotImplementedError(channel);
-    return handler.run({ core: this.core, settingsDir: this.settingsDir }, payload);
+  handle(channel, payload) {
+    const handler = this.handlers[channel];
+    if (!handler) return Promise.resolve(unknownChannelError(channel));
+    return Promise.resolve().then(() => handler.call(this.deps, payload));
   }
 }
 
 module.exports = {
   REQUEST_CHANNELS,
   BROADCAST_CHANNELS,
-  PILOT_HANDLERS,
-  ChannelNotImplementedError,
   ChannelRouter,
 };

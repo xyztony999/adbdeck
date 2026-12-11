@@ -96,6 +96,8 @@ class SidecarHubServer {
    * @param {string} [options.token] 测试注入；缺省 32 字节随机 base64url
    * @param {number} [options.helloTimeoutMs] 测试注入
    * @param {() => Date} [options.now] 测试注入
+   * @param {(status: { port: number | null, connections: number, status: 'listening' | 'stopped' }) => void} [options.onStatus]
+   *   连接数 / 状态变化回调（批次②③：→ 广播 event.hub；迁移自 Electron hub-server.ts 的 onStatus）
    */
   constructor(options) {
     this.options = options;
@@ -112,7 +114,7 @@ class SidecarHubServer {
     this.port = null;
     /** 本次启动发现文件是否写成功（写失败不阻断运行——与迁移源同口径——但横幅须如实反映） */
     this.discoveryWritten = false;
-  }
+}
 
   get hubToken() {
     return this.token;
@@ -150,6 +152,7 @@ class SidecarHubServer {
       startedAt: this.now().toISOString(),
     };
     await this.writeDiscovery(discovery);
+    this.emitStatus();
     return this.status();
   }
 
@@ -176,9 +179,10 @@ class SidecarHubServer {
     } catch {
       // 发现文件不存在（未写过 / 已被删）
     }
+    this.emitStatus();
   }
 
-  /** 广播帧给全部完成握手的客户端（试点：event.devices）；发送失败只记日志，不断开其他客户端 */
+  /** 广播帧给全部完成握手的客户端（8 广播通道全量启用）；发送失败只记日志，不断开其他客户端 */
   broadcastEvent(channel, event) {
     const text = serializeFrame(eventFrame(channel, event, this.now().toISOString()));
     for (const [ws, info] of Array.from(this.clients)) {
@@ -213,7 +217,10 @@ class SidecarHubServer {
 
     ws.on('close', () => {
       if (info.helloTimer) clearTimeout(info.helloTimer);
+      const wasReady = info.ready;
       this.clients.delete(ws);
+      // 就绪客户端的离开改变「在线代理数」——迁移源同款（hub-server.ts handleConnection close 分支）
+      if (wasReady) this.emitStatus();
     });
     ws.on('error', (err) => {
       // maxPayload 超限（WS_ERR_UNSUPPORTED_MESSAGE_LENGTH）归为帧非法
@@ -308,6 +315,16 @@ class SidecarHubServer {
       info.helloTimer = null;
     }
     this.send(ws, welcomeFrame(this.options.serverVersion ?? '0.0.0'));
+    this.emitStatus();
+  }
+
+  /** 状态回调（event.hub 广播的来源）：回调异常不影响服务（迁移源 emitStatus 同款） */
+  emitStatus() {
+    try {
+      this.options.onStatus?.(this.status());
+    } catch {
+      // 忽略
+    }
   }
 
   /** 发送前守卫 8 MB 上限：响应帧超限时回结构化错误信封（既有码 SYS_INTERNAL_ERROR），不发送超限帧 */
