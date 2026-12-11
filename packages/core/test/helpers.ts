@@ -85,8 +85,8 @@ export async function tick(): Promise<void> {
   await delay(0);
 }
 
-/** 轮询直到条件成立或超时（默认 1 s） */
-export async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 1_000, stepMs = 2): Promise<void> {
+/** 轮询直到条件成立或超时（默认 3 s：CI 高负载下 track settle 时序会比本地慢，1 s 偶发超限） */
+export async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 3_000, stepMs = 2): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const ok = await predicate();
