@@ -34,6 +34,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run build:server
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
