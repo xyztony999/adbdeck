@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  server:
+    name: core + mcp-server (node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:server
+      - run: npm test
+      - run: npm run typecheck
+
+  winui-client:
+    name: WinUI3 client (dotnet) + sidecar (node)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: sidecar tests (node)
+        run: node --test --test-concurrency=1 apps/winui/sidecar/test/*.test.mjs
+        shell: bash
+      - name: build client
+        run: dotnet build apps/winui/WinClient/WinClient.csproj -nologo -clp:ErrorsOnly -p:Platform=x64
+      - name: client tests
+        run: dotnet test apps/winui/WinClient.Tests/WinClient.Tests.csproj -nologo -v:q -p:Platform=x64
