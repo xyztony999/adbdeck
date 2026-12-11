@@ -12,14 +12,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server && npm run build -w adbdeck-desktop",
+    "build": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server",
     "build:server": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server",
     "build:desktop": "npm run build -w @adbdeck/core && npm run build -w adbdeck-desktop",
-    "test": "vitest run",
+    "test": "vitest run --project server",
     "test:server": "vitest run --project server",
     "test:desktop": "vitest run --project desktop --project desktop-ui",
-    "test:coverage": "vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary",
-    "typecheck": "npm run typecheck -w @adbdeck/core && npm run typecheck -w @adbdeck/mcp-server && npm run typecheck -w adbdeck-desktop",
+    "test:coverage": "vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --project server",
+    "typecheck": "npm run typecheck -w @adbdeck/core && npm run typecheck -w @adbdeck/mcp-server",
     "dev": "npm run dev -w adbdeck-desktop",
     "dist:win": "npm run dist:win -w adbdeck-desktop",
     "icons": "node brand/gen-icons.mjs"
