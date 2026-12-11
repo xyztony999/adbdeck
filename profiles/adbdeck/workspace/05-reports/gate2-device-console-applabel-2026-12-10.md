@@ -49,7 +49,7 @@
 | F-1 | 修正：契约 5.1 与 4.4.2 的 apps.label 顺序不一致（5.1 的错误位置来自设计期补丁） | 5.1 枚举移到 apps.stop 之后；channels.ts 与 ipc-handlers.test.ts 的契约副本同步 | 三处一致（机械核对 C 段） |
 | F-2 | 修正：core-bridge.test.ts 的真实核心冒烟清单缺 label | 追加 'label' 断言 | 用例通过（核心已具备） |
 | 真实路径 1 | 机械核对（`verify-gate2-applabel.cjs`，58 项）：构建产物解析两个夹具、损坏字节、错误码 / 常量 / 依赖、通道两端 5 处 49 条一致与 apps 段顺序、handler 透传、store 缓存 / 竞态防御 / P-03、视图文案与 EW-01、规则扫描 | PASS 58 / FAIL 0 |
-| 真实路径 2 | **真机实包解析**（`real-apk-label-smoke.cjs`，主会话验证；真机 192.168.20.14:39201，无线 adb） | 三个真实第三方 APK 走完整链路（pm path → adb pull → 构建产物解析）：`au.com.amaysim.android` 24.1 MB → **amaysim**；`com.instagram.barcelona` 149.1 MB → **Threads**；`vz.com` 145.0 MB → **飞常准**（中文 label、真实混淆应用）。三个全对，覆盖大 APK 与非 ASCII 显示名 |
+| 真实路径 2 | **真机实包解析**（`real-apk-label-smoke.cjs`，主会话验证；真机 192.168.10.14:39201，无线 adb） | 三个真实第三方 APK 走完整链路（pm path → adb pull → 构建产物解析）：`au.com.amaysim.android` 24.1 MB → **amaysim**；`com.instagram.barcelona` 149.1 MB → **Threads**；`vz.com` 145.0 MB → **飞常准**（中文 label、真实混淆应用）。三个全对，覆盖大 APK 与非 ASCII 显示名 |
 | 真实路径 3 | 契约对齐（`gate2-check3.mjs`） | MCP 工具 23/23（2 条必填性差异为 v1.0 遗留 W-1）；IPC 请求 49 / 广播 8 六处一致；`core.apps.label` 在运行时核心上（契约 − 代码为空）；apps.label 仅 1 条「内联 ↔ 命名类型」解析假阳性（字段人工核对一致） |
 | 偶发记录 | hub.test.ts 1 条用例在全量并行负载下偶发失败 | 单跑两遍 + 覆盖率下均通过；与本增量无关（v1.2 的同步通道重连用例，时序敏感）——W-5 |
 

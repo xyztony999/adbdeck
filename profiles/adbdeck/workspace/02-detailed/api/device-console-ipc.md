@@ -4,10 +4,10 @@
 |------|-----|
 | 模块 | device-console（domain: core） |
 | 文档类型 | API 设计（桌面端栈 electron-vue3 的 IPC 契约） |
-| 版本 | v1.5 |
+| 版本 | v1.6 |
 | 状态 | 草稿 |
-| 最后更新 | 2026-12-10 |
-| 输入 | PRD v1.5 与领域模型 v1.3（`{ws.prd}/`）、D1 应用架构与功能清单 v1.4、`device-console-mcp.md` v1.8（核心能力、属性注释规则、错误码总表、通道事件）、桌面端栈规约 `{stack.specs}` §3；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
+| 最后更新 | 2026-12-11 |
+| 输入 | PRD v1.5 与领域模型 v1.3（`{ws.prd}/`）、D1 应用架构与功能清单 v1.4、`device-console-mcp.md` v1.10（核心能力、属性注释规则、错误码总表、通道事件）、桌面端栈规约 `{stack.specs}` §3；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
 | 覆盖范围 | `apps/desktop/src/main/`（IPC handler、配置存储、MCP 注册器、通道服务端、设置持久化）、`apps/desktop/src/preload/`（唯一桥）；渲染层只经 `src/renderer/src/api/` 调用桥 |
 | 功能类型 | 工具类（执行型）；无权限矩阵、无数据库；分册的业务系统条目按「工具」形态等价映射或标注「不适用 + 原因」（附录A.2） |
 
@@ -409,7 +409,7 @@ v1.2 合并原「连接档案」与「配对记录」；`port` 固定表示**连
 - **用途**：设备列表（选择服务池 `device.select`）。
 - **方向**：renderer → main（invoke）
 - **请求载荷**：无。
-- **响应**：`data: Device[]`。
+- **响应**：`data: Device[]`；adb 经 mDNS 自动连上的传输可带 `address`（解析到的 ip:port，可能只有主机），界面以它代替 serial 展示、操作仍用 serial；同一台设备只出一条（并入口径与地址补全见 MCP 契约 v1.10 的 4.1.1 与 4.4.2 core.devices.list）。
 - **副作用**：`core.devices.list`；不广播。
 - **错误**：DEV_LIST_TIMEOUT；ADB_ENV_*。
 
@@ -551,6 +551,7 @@ v1.2 合并原「连接档案」与「配对记录」；`port` 固定表示**连
 - **响应**：`data: { canceled: true } | { canceled: false, path: string }`。
 - **副作用**：主进程弹保存对话框并写文件；无广播。
 - **错误**：SCR_SAVE_FAILED。
+- **承载注记（v1.5，client-winui Gate 2）**：WinUI3 客户端已持有 png 字节（screen.capture 响应含 base64 png），保存 = 客户端本地 FileSavePicker + 本地写文件（SCR_SAVE_FAILED 同文案），**不经 sidecar 回环**；sidecar 对误路由回 `WINUI_CHANNEL_NOT_IMPLEMENTED`（host-local，见 api-client-winui v1.3 §5）。
 
 ##### ipc:input.tap
 - **用途**：点按（对象：输入事件）。
@@ -844,6 +845,7 @@ v1.2 合并原「连接档案」与「配对记录」；`port` 固定表示**连
 | v1.3 | 2026-12-09 | rule_changed | 3.4.3 / 4.4.2 / 4.4.3 | 代码阶段回写（契约缺口以实现为准修订；通道与载荷不变）：`ipc:pair.start` 的广播不带 `method`（载荷里没有配对方式）；连接成功不发终态事件（`pairing_status` 无 `device` 码位，调用方以 invoke 的返回推进）；`services` 空数组非法；`ipc:pairedDevices.save` 补地址冲突与数量上限的判定，并区分类型错误与取值错误；`refreshPort` 的新地址与另一条记录相同时合并；lastConnectedAt 写失败不影响连接结果；二维码名称不含字母 / 数字时取 adbdeck |
 | v1.4 | 2026-12-09 | field_added | 4.4.2 ipc:devices.detail / 附录B.2 | 系统属性人性化（输入 = PRD v1.3、MCP 契约 v1.5 的 3.4.4）：`ipc:devices.detail` 响应的 `properties` 每项增加可缺省的 `label`（常见属性中文名）与 `group`（`property_group` 的 code），常见属性排在最前；通道名、请求载荷与既有字段不变。新增裁决 IPC-15（属性注释不在主进程或渲染层做，直接透传核心结果） |
 | v1.5 | 2026-12-10 | interface_added | 4.4.2 ipc:apps.label / 3.x 资源表 / 5.1 / 附录B.2 | 应用显示名（输入 = PRD v1.5、MCP 契约 v1.8、D0 applabel）：新增 `ipc:apps.label`（serial + pkg → `{ package, name }`），请求通道 48 → 49；无新广播 |
+| v1.6 | 2026-12-11 | rule_changed | 4.4.2 ipc:devices.list | 真机测试回写（输入 = MCP 契约 v1.10）：`devices.list` 响应的设备项可带 `address`（mDNS 自动连接的传输解析到的地址，可能只有主机），同一台设备只出一条；通道名、请求载荷与既有字段不变 |
 
 ### 6.2 变更类型词汇表
 

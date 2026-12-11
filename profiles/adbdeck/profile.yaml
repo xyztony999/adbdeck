@@ -3,9 +3,10 @@ profile:
   name: adbdeck
   type: business
   title: adbdeck — ADB 可视化客户端 + 配套 MCP 服务
-  # 双栈：后端 node-mcp（共享核心 + MCP 服务）+ 前端 electron-vue3（桌面客户端）
-  # 三栈：node-mcp（核心 + MCP）+ electron-vue3（桌面客户端）+ winui3（WinUI3 试点客户端）
-  depends: [node-mcp, electron-vue3, winui3]
+  # 双栈：后端 node-mcp（共享核心 + MCP 服务）+ 前端 winui3（WinUI3 桌面客户端）。
+  # 2026-12-11 Electron（electron-vue3）退役：等价验收通过（05-reports/electron-retirement-2026-12-11.md，41/41），
+  # 用户指示退役；profiles/electron-vue3/ 目录冻结保留，apps/desktop 代码不删、不再改动。
+  depends: [node-mcp, winui3]
 knowledge:
   inject: CLAUDE.md
   sections:

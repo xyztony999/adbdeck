@@ -4,9 +4,9 @@
 |------|-----|
 | 模块 | device-console（domain: core） |
 | 文档类型 | API 设计（后端栈 node-mcp 三类契约：核心能力契约 / MCP 工具契约 / 本地同步通道事件契约） |
-| 版本 | v1.9 |
+| 版本 | v1.10 |
 | 状态 | 草稿 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 输入 | PRD v1.5 与领域模型 v1.3（`{ws.prd}/prd-device-console.md`、`domain-model.md`）、D1 应用架构 v1.4（`application-arch.md`）、功能清单 v1.4（`function-list.md`）、枚举池与公共枚举、后端栈规约 `{stack.api_spec}` §3；增量 D0（应用显示名）：`{ws.reports}/d0-device-console-applabel-2026-12-10.md` |
 | 覆盖范围 | `packages/core`（共享核心）、`packages/mcp-server`（MCP 工具 + 通道客户端）、本地同步通道的事件契约（服务端行为在桌面端，通道与注册器契约见 `device-console-ipc.md`） |
 | 功能类型 | 工具类（执行型）：聚合根为设备侧事实与操作记录，本模块不持久化；无审批、无权限矩阵、无数据库。分册中按业务单据系统设计的条目，在本文按「工具」形态等价映射或标注「不适用 + 原因」（逐条见附录A.2） |
@@ -483,12 +483,13 @@
 
 | 对象 | 接口 | 字段 | 类型 | 枚举来源 | 说明 |
 |------|------|------|------|---------|------|
-| 设备 | `Device` | serial | string | — | adb 序列号（tcp 设备为 ip:port） |
+| 设备 | `Device` | serial | string | — | adb 序列号（tcp 设备为 ip:port；adb 经 mDNS 自动连上的传输是服务名 `adb-<序列号>-<后缀>._adb-tls-connect._tcp`） |
 | | | state | `device_state` 的 code | 枚举池 | 不含 connecting（见 4.2.1） |
-| | | transport | `device_transport` 的 code | 枚举池 | 由 serial 推断 |
+| | | transport | `device_transport` 的 code | 枚举池 | 由 serial 推断（含冒号或 mDNS 服务名 → tcp） |
 | | | connectionMode | `connection_mode` 的 code | 枚举池 | usb 设备为 usb；tcp 设备查记录，未命中 wireless_tcpip |
 | | | model / product | string | — | 来自 `devices -l` 的 model / product 字段 |
-| 连接方式（值对象） | `ConnectionMode` | mode / host / port | `connection_mode` code / string / number | 枚举池 | 嵌入设备；tcp 设备的 host / port 取自 serial |
+| | | address | string（可缺省） | — | 仅 mDNS 自动连接的传输带：解析到的 ip:port；界面以此代替 serial 展示，操作仍用 serial。adb 的 mDNS 发现记录过期后沿用上次解析结果或向设备询问，此时可能只有主机、没有端口（v1.10，取法见 4.4.2 core.devices.list） |
+| 连接方式（值对象） | `ConnectionMode` | mode / host / port | `connection_mode` code / string / number | 枚举池 | 嵌入设备；tcp 设备的 host / port 取自 serial，自动连接的取自 address（此时 port 可为 null） |
 | 设备属性（值对象） | `DeviceProperty` | key / value | string | — | getprop 行；原始键值原样保留 |
 | | | label | string（可缺省） | — | 常见属性的中文名；键在 3.4.4 常见属性清单内才有，否则省略 |
 | | | group | `property_group` 的 code | 枚举池 | 所属分组；每条属性恰有一个，按 3.4.4 分组规则判定 |
@@ -722,9 +723,10 @@
 
 - **用途**：当前 adb 可达的全部设备，每次实时查询。
 - **参数**：无。
-- **返回**：`Device[]`（4.1.1），按 serial 排序。
+- **返回**：`Device[]`（4.1.1），按 serial 排序。同一台设备只出一条：adb 经 mDNS 自动连上的传输，与按地址连接（同主机）或 USB（序列号嵌在服务名里）的传输并存时并入后者。
 - **错误**：DEV_LIST_TIMEOUT；ADB_ENV_*。
-- **副作用**：`adb devices -l`；超时 5 000 ms；不产生活动事件。
+- **副作用**：`adb devices -l`；列表里有自动连接的传输时再查一次 `adb mdns services`（本机 adb 服务的查询，不碰设备）；仍解析不到地址的，向该设备发一次只读的 `shell`（`ip -o addr` + `getprop service.adb.tls.port`——每条传输只问一次并留到传输消失，问不到的 5 s 内不重试）；各 5 000 ms；不产生活动事件。
+- **实现要点**（2026-12-11 真机复现，platform-tools 37.0.3 自带 openscreen mDNS）：① adb 服务发现手机在广播 `_adb-tls-connect._tcp` 时会自己经 TLS 连上去（前提是本机已配对），传输以服务名为序列号出现在 `devices -l` 里；客户端再按地址连一次就是两条。② 并入要靠地址：地址先取自 `adb mdns services`；手机息屏后不再广播，发现记录随之消失而 TLS 连接还在（真机 adb.log：服务名传输与 `ip:port` 传输并存数小时），此时沿用上次解析到的地址，记不住就向设备本身问一次。③ 实例名 `adb-<ro.serialno>-<6 位后缀>` 跨无线调试重启不变而端口会变——传输从列表消失即作废记住的地址。④ 向设备问到的地址可能只有主机（小米 Android 13 实测不写 `service.adb.tls.port`）；展示地址的取法：与同机按地址连接同主机者优先，其次 wlan 接口，再次第一个非回环地址。⑤ 跟踪事件同口径：并入的自动连接传输不产生 added（以列表为准判为移除）。
 
 ##### core.devices.track(onEvent) → () => void
 
@@ -733,7 +735,7 @@
 - **返回**：unsubscribe `() => void`（最后一个订阅者离开时停止进程）。
 - **错误**：不 reject；adb 不可用发出 kind=untracked，恢复后发出 tracking。
 - **副作用**：`adb track-devices`（全局单例长驻进程；与 `devices -l` 合并型号信息）；退避重启 1 / 2 / 5 / 10 / 30 s，连续 5 次失败暂停（DEV_TRACK_UNAVAILABLE 只写入 stderr 日志）；不产生活动事件。
-- **实现要点**（2026-12-09 真机实测，adb 37.0.3）：① 输出格式——每帧 = 4 位十六进制帧长（负载字节数，含负载结尾的换行）+ **当前完整设备列表**（经典 `serial\tstate` 格式，每行一台，设备 ≥ 2 时负载跨多行），没有 `List of devices attached` 表头；每次列表更新以空帧（0000，负载为空）收尾，空帧没有换行、会粘在下一帧的帧头前。输出按行送来，解析器按帧长把跨行负载拼回完整帧再逐行处理（2026-12-10 /fix：此前按「一行 = 一条消息」处理，设备 ≥ 2 时帧长与首行对不上、帧头残留进序列号——真机复现列表出现 `0036192.168.20.14:39201`）。帧式与经典格式（无帧头，个别 adb 变体直接打印设备列表）无法从单行区分：进程启动后先探测——凑齐任意一帧（含空帧）即按帧式，trackSettle 毫秒仍没凑齐任何帧 → 经典格式逐行处理。② 消息逐条串行处理（连接时 offline 与 device 两条消息紧挨着到）。③ 进程启动后静默 trackSettle ms 即发出 tracking，不依赖表头。④ 移除语义——adb 在设备断开后只补发一帧「当前设备列表 + 空帧」，不单独通知移除了谁：跟踪器报离线而 `devices -l` 已不列出该设备时判为 removed；收到空帧时以 `devices -l` 为准对账；「只有 serial 的行」仍按移除处理（兼容会这样输出的 adb 版本）。
+- **实现要点**（2026-12-09 真机实测，adb 37.0.3）：① 输出格式——每帧 = 4 位十六进制帧长（负载字节数，含负载结尾的换行）+ **当前完整设备列表**（经典 `serial\tstate` 格式，每行一台，设备 ≥ 2 时负载跨多行），没有 `List of devices attached` 表头；每次列表更新以空帧（0000，负载为空）收尾，空帧没有换行、会粘在下一帧的帧头前。输出按行送来，解析器按帧长把跨行负载拼回完整帧再逐行处理（2026-12-10 /fix：此前按「一行 = 一条消息」处理，设备 ≥ 2 时帧长与首行对不上、帧头残留进序列号——真机复现列表出现 `0036192.168.10.14:39201`）。帧式与经典格式（无帧头，个别 adb 变体直接打印设备列表）无法从单行区分：进程启动后先探测——凑齐任意一帧（含空帧）即按帧式，trackSettle 毫秒仍没凑齐任何帧 → 经典格式逐行处理。② 消息逐条串行处理（连接时 offline 与 device 两条消息紧挨着到）。③ 进程启动后静默 trackSettle ms 即发出 tracking，不依赖表头。④ 移除语义——adb 在设备断开后只补发一帧「当前设备列表 + 空帧」，不单独通知移除了谁：跟踪器报离线而 `devices -l` 已不列出该设备时判为 removed；收到空帧时以 `devices -l` 为准对账；「只有 serial 的行」仍按移除处理（兼容会这样输出的 adb 版本）。
 
 ##### core.devices.detail(serial) → Promise\<DeviceDetail\>
 
@@ -759,6 +761,7 @@
 - **返回**：`DisconnectResult = { ok: true; target: string /* host:port */ | 'all'; message?: string }`（「not connected」视为幂等成功并附 message）。
 - **错误**：DEV_DISCONNECT_FAILED；SYS_ARG_INVALID（既非 all 也无 host:port）。
 - **副作用**：`adb disconnect [<host>:<port>]`；超时 10 000 ms；产生活动事件 connection(action=disconnect)。
+- **实现要点**：同机的自动连接传输一并按服务名断开（只断 ip:port 那条时 adb 自己连的那条会顶上来，设备看起来「断不开」）；匹配按完整地址，自动连接传输只解析到主机（没有端口）时按主机；按服务名断掉后再按地址断只会得到「no such device」，同样按幂等成功。
 
 ##### core.devices.tcpip({ serial, port }) → Promise\<TcpipResult\>
 
@@ -969,7 +972,7 @@
 
 - **用途**：列出当前 adb 可达的全部设备；每次操作前用它确认 serial 与状态（state=device 才能操作）。
 - **输入 schema**：无参数。
-- **输出**：content = [text]；structuredContent = `{ devices: Device[] }`。
+- **输出**：content = [text]；structuredContent = `{ devices: Device[] }`。同一台设备只出一条（并入口径见 4.4.2 core.devices.list）；serial 可能是 mDNS 服务名，此时附 `address`（可能只有主机）供人阅读——后续工具一律传返回的 serial，不要改用 address。
 - **错误**：ADB_ENV_NOT_FOUND / ADB_ENV_UNUSABLE / DEV_LIST_TIMEOUT。
 - **副作用**：`core.devices.list`；不推送事件；annotations `{ readOnlyHint: true, idempotentHint: true }`。
 
@@ -1284,6 +1287,7 @@
 | v1.7 | 2026-12-10 | rule_changed | 3.4.2 SCR_CAPTURE_INVALID / 4.4.2 core.devices.track、core.screen.capture | /fix 回写（报告 05-reports/fix-device-console-2026-12-10.md）：track-devices 的帧语义修正——一帧 = 完整设备列表（负载跨多行时按帧长拼回），帧式与经典格式的探测与回退；SCR_CAPTURE_INVALID 的 details.raw 改为前 200 字节里的可读文本（输出是 PNG 时不附带），桌面端报错文案不再拼接原始字节 |
 | v1.8 | 2026-12-10 | function_added / interface_added | 1.3 D-14 / 3.4.2 / 3.4.3 / 4.4.1 #15a / 4.4.2 core.apps.label / 附录B.2 API-16 | 增量（输入 = PRD v1.5、D0 applabel）：新增 `core.apps.label`（按需拉取 base.apk + 纯 JS 解析显示名，无对应工具）；错误码 +4（APP_LABEL_*，73 → 77）；常量 +2（APK 拉取上限 300 MB、解析超时 30 s）；`apps.list` 不返回显示名 |
 | v1.9 | 2026-12-10 | rule_changed | 3.4.2 APP_LABEL_FAILED / 3.4.3 / 4.4.2 core.apps.label / 附录B.2 API-16 | /fix 回写（报告 05-reports/fix-device-console-applabel-range-2026-12-10.md）：取数方式从「拉取整包」改为「区间读」——exec-out 的 tail|head 只取 EOCD / 中央目录尾块（自适应重读）与 manifest / arsc 条目，145 MB 应用实测 7.5 s（无线 0.5 MB/s 下整包需 292 s，30 s 上限必超）；无临时文件；常量改为「区间读 16 MB + 解压输出 300 MB」两行；接口签名、返回结构与错误码集合不变 |
+| v1.10 | 2026-12-11 | field_added / rule_changed | 4.1.1 `Device.address`、`ConnectionMode` / 4.4.2 core.devices.list、core.devices.disconnect | 真机测试回写（报告 05-reports/gate2-client-winui-b23-2026-12-11.md「真机点验」）：`Device` 登记可缺省的 `address`（mDNS 自动连接的传输解析到的地址，界面以此代替 serial 展示）；`devices.list` 写明同机并入规则与地址补全——发现记录过期后沿用上次解析结果，否则向设备本身问一次（只读 shell，每条传输一次）；`disconnect` 对只解析到主机的自动连接传输按主机匹配同机。接口签名、请求载荷与错误码集合不变；`device_list_devices` 的每项随之可带 `address` |
 
 ### 6.2 变更类型词汇表
 

@@ -1,5 +1,7 @@
 # 技术栈 Profile：Electron + Vue3 + AntD 桌面端工程栈
 # 契约：engine/02-profile-spec.md §2.3
+# 【已退役 2026-12-11】等价验收通过后经用户指示退役（05-reports/electron-retirement-2026-12-11.md）：
+# 业务 profile 不再依赖本栈（profiles/adbdeck/profile.yaml depends）——本目录与 apps/desktop 冻结保留，不再改动。
 apiVersion: 1
 profile:
   name: electron-vue3
