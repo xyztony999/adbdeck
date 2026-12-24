@@ -14,14 +14,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:server
-      - run: npm test
-      - run: npm run typecheck
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:server
+      - run: pnpm test
+      - run: pnpm run typecheck
 
   winui-client:
     name: WinUI3 client (dotnet) + sidecar (node)
@@ -29,12 +32,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:server
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:server
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x

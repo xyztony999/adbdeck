@@ -12,7 +12,7 @@
     "dist:win": "npm run build && electron-builder --win --x64"
   },
   "dependencies": {
-    "@adbdeck/core": "*",
+    "@adbdeck/core": "workspace:*",
     "@ant-design/icons-vue": "^7.0.1",
     "ant-design-vue": "^4.2.6",
     "pinia": "^3.0.0",

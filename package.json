@@ -4,27 +4,25 @@
   "private": true,
   "description": "adbdeck — ADB 可视化客户端 + 配套 MCP 服务（Electron + Vue3 + TypeScript）",
   "license": "MIT",
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server",
-    "build:server": "npm run build -w @adbdeck/core && npm run build -w @adbdeck/mcp-server",
-    "build:desktop": "npm run build -w @adbdeck/core && npm run build -w adbdeck-desktop",
+    "build": "pnpm --filter @adbdeck/core run build && pnpm --filter @adbdeck/mcp-server run build",
+    "build:server": "pnpm --filter @adbdeck/core run build && pnpm --filter @adbdeck/mcp-server run build",
+    "build:desktop": "pnpm --filter @adbdeck/core run build && pnpm --filter adbdeck-desktop run build",
     "test": "vitest run --project server",
     "test:server": "vitest run --project server",
     "test:desktop": "vitest run --project desktop --project desktop-ui",
     "test:coverage": "vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --project server",
-    "typecheck": "npm run typecheck -w @adbdeck/core && npm run typecheck -w @adbdeck/mcp-server",
-    "dev": "npm run dev -w adbdeck-desktop",
-    "dist:win": "npm run dist:win -w adbdeck-desktop",
+    "typecheck": "pnpm --filter @adbdeck/core run typecheck && pnpm --filter @adbdeck/mcp-server run typecheck",
+    "dev": "pnpm --filter adbdeck-desktop run dev",
+    "dist:win": "pnpm --filter adbdeck-desktop run dist:win",
     "icons": "node brand/gen-icons.mjs"
   },
   "devDependencies": {
+    "@adbdeck/core": "workspace:*",
     "@types/node": "^22.19.0",
     "@types/ws": "^8.18.0",
     "@vitest/coverage-v8": "^4.1.12",
@@ -32,6 +30,7 @@
     "happy-dom": "^21.0.0",
     "typescript": "~5.9.3",
     "vite": "^7.0.0",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.0"
   }
 }

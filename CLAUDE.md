@@ -15,14 +15,14 @@ ADB 可视化客户端 + 配套 MCP 服务：在桌面客户端里管理 Android
 ## 开发命令（仓库根执行）
 
 ```
-npm install          # 安装全部 workspace 依赖
-npm run dev          # 启动桌面端（electron-vite dev）
-npm run build        # core → mcp-server → desktop 全量构建
-npm run build:server # 后端栈构建门禁的前半段
-npm run build:desktop# 前端栈构建门禁的前半段
-npm test             # vitest 全量（server / desktop / desktop-ui 三个项目）
-npm run typecheck    # 全量类型检查
-npm run dist:win     # Windows 安装包（NSIS x64）
+pnpm install          # 安装全部 workspace 依赖（包管理器为 pnpm 12，版本由根 package.json 的 packageManager 钉住）
+pnpm run dev          # 启动桌面端（electron-vite dev）
+pnpm run build        # core → mcp-server → desktop 全量构建
+pnpm run build:server # 后端栈构建门禁的前半段
+pnpm run build:desktop# 前端栈构建门禁的前半段
+pnpm test             # vitest 全量（server / desktop / desktop-ui 三个项目）
+pnpm run typecheck    # 全量类型检查
+pnpm run dist:win     # Windows 安装包（NSIS x64）
 ```
 
 ## 约定

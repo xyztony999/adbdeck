@@ -60,7 +60,7 @@
       3) sidecar/  ：apps/winui/sidecar/sidecar.js + lib/**，按 <exeDir>/sidecar/sidecar.js 解析（开发期回退仓内 apps/winui/sidecar/）；
       4) sidecar/node_modules/@adbdeck/core/：共享核心 dist（CopyCoreDistTarget，零运行时依赖包 = package.json + dist/**）；
       5) sidecar/node_modules/ws/：hub 服务端唯一的第三方依赖（lib/hub-server.js require('ws')，CopySidecarDepsTarget，批次② W-1 新增）；
-         ws 从仓根 node_modules 取（npm 工作区已锁定 ws 8.23.1，无 optional 依赖需复制）。
+         ws 从仓根 node_modules 取（根 package.json 的 devDependencies 显式声明 ws，保证它一定出现在仓根；布局见仓根 pnpm-workspace.yaml 的 nodeLinker；锁定 ws 8.23.x，无 optional 依赖需复制）。
     CopyNodeRuntimeTarget 为「复制-ready」：当仓根存在 apps/winui/node/node.exe 时随 publish 复制，不存在时跳过并告警（开发机上 Node 用 PATH 回退）。
   -->
   <Target Name="CopyNodeRuntimeTarget" AfterTargets="Publish" Condition="Exists('$(MSBuildThisFileDirectory)..\node\node.exe')">
@@ -108,7 +108,7 @@
     <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\packages\core\dist\index.js')"
              Text="packages/core/dist/index.js 不存在：发布包不含共享核心 dist（先构建 packages/core 再 publish，WC-05）。" />
     <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\node_modules\ws\package.json')"
-             Text="仓根 node_modules/ws 不存在：发布包不含 sidecar 依赖 ws，hub 服务端无法启动（先 npm install 再 publish，WC-05）。" />
+             Text="仓根 node_modules/ws 不存在：发布包不含 sidecar 依赖 ws，hub 服务端无法启动（先 pnpm install 再 publish，WC-05）。" />
   </Target>
 
   <!-- publish 时确保 PRI 文件（resources.pri / Microsoft.UI*.pri）随包复制完整。

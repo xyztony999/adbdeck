@@ -1,0 +1,29 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# 布局用 hoisted（与 npm 工作区一致的扁平 node_modules），不用 pnpm 默认的隔离布局。
+# 本仓有多处「不是 workspace 包」的消费者依赖仓根提升：
+#   - apps/winui/sidecar 的 require('@adbdeck/core') / require('ws')；
+#   - 根目录 vitest.config.ts 直接 import '@vitejs/plugin-vue'；
+#   - 已退役冻结的 apps/desktop 测试直接读 <仓根>/node_modules/@adbdeck/core/package.json；
+#   - apps/winui/WinClient/WinClient.csproj 的 CopySidecarDepsTarget 复制仓根 node_modules/ws。
+# 2026-12-24 实测：隔离布局下 sidecar 测试 85 例挂 68、桌面端测试 21 个文件挂 11，全部是模块解析失败。
+
+# 根 devDependencies 里的 @adbdeck/core 与 ws 是为上述消费者显式声明的，不是工具依赖：
+# 保证仓根 node_modules/@adbdeck/core 与 node_modules/ws 一定存在，不依赖提升的巧合。
+
+# pnpm 12 默认不执行依赖的安装脚本，逐个表态：
+#   esbuild：校验/就地启用原生二进制，放行。
+#   core-js：postinstall 只打印赞助信息，拒绝。
+#   electron-winstaller：只在打 Squirrel.Windows 安装包时用到，本项目用 NSIS，拒绝。
+#   fsevents：仅 macOS 的可选包，拒绝。
+# electron 45 没有 install 脚本（二进制在首次运行时才下载），无需登记。
+# 历史：npm 10.9.x 解析 vitest 4 的 peer 依赖环时会崩在 arborist #loadPeerSet，当年靠 .npmrc 的
+# legacy-peer-deps=true 绕过；pnpm 不受该问题影响，开关已随 .npmrc 一并移除。
+nodeLinker: hoisted
+allowBuilds:
+  esbuild: true
+  core-js: false
+  electron-winstaller: false
+  fsevents: false
