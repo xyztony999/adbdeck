@@ -2,7 +2,7 @@
 // MCP 冒烟：用 stdio 拉起 MCP 服务，走一遍 initialize → tools/list → device_list_devices；
 // 给了 --serial 时再对这台设备截图并存成 PNG。用来在不开 AI 客户端的情况下验证「MCP 服务 ↔ 真实 adb ↔ 设备」这条链路。
 //
-// 用法（仓库根执行，先 npm run build）：
+// 用法（仓库根执行，先 pnpm run build）：
 //   node scripts/mcp-smoke.mjs                       # 只列设备
 //   node scripts/mcp-smoke.mjs --serial ABC123       # 列设备 + 截图
 //   node scripts/mcp-smoke.mjs --serial ABC123 --screenshot shot.png --shell "getprop ro.product.model"

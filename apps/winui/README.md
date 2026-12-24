@@ -13,15 +13,15 @@ WinClient.Tests/   xUnit 单测（202）：不启动窗口、不连设备
 
 - .NET 8 SDK（构建）+ .NET 8 桌面运行时（运行）
 - Windows App SDK 1.6 运行时（`Microsoft.WindowsAppRuntime.1.6`；缺了启动会弹官方安装提示）
-- Node.js ≥ 22（sidecar 进程；`npm ci` 装依赖）
+- Node.js ≥ 22（sidecar 进程；依赖用 pnpm 12 安装，版本由仓根 `package.json` 的 `packageManager` 钉住）
 - adb（platform-tools；路径可在客户端设置里配置）
 
 ## 构建 / 测试 / 发布
 
 ```bash
 # node 侧先构建（sidecar 运行与 csproj 打包复制都依赖 packages/core/dist）
-npm ci
-npm run build:server
+pnpm install --frozen-lockfile
+pnpm run build:server
 
 # 客户端
 dotnet build apps/winui/WinClient/WinClient.csproj -p:Platform=x64

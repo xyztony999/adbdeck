@@ -71,10 +71,10 @@ AI 代理 ──stdio──▶ MCP 服务（adbdeck-mcp）───────�
 ```bash
 git clone https://github.com/xyztony999/adbdeck.git
 cd adbdeck
-npm ci                 # node 依赖（.npmrc 已设 legacy-peer-deps）
-npm run build:server   # core → mcp-server（sidecar 运行与测试都要这份 dist）
-npm test               # vitest：core + mcp-server 413 用例（离线，不连设备）
-npm run typecheck      # 两包类型检查
+pnpm install --frozen-lockfile   # node 依赖（包管理器为 pnpm 12，需 Node ≥ 22；版本由根 package.json 的 packageManager 钉住）
+pnpm run build:server   # core → mcp-server（sidecar 运行与测试都要这份 dist）
+pnpm test               # vitest：core + mcp-server 413 用例（离线，不连设备）
+pnpm run typecheck      # 两包类型检查
 
 dotnet build apps/winui/WinClient/WinClient.csproj -p:Platform=x64
 dotnet test apps/winui/WinClient.Tests/WinClient.Tests.csproj -p:Platform=x64   # 202 用例
@@ -91,7 +91,7 @@ CI（GitHub Actions，`ci.yml`）在每次 push / PR 上跑同一套门禁；打
 
 **方式一（推荐）**：启动客户端 → 「MCP 接入」页 → 选择工具 → 一键注册。注册器写入前会生成带时间戳的备份，只增改 `adbdeck-mcp` 这一条，保留你在配置里的其它内容；失败自动回滚。同一页也能复制配置片段手动粘贴。
 
-**方式二（手动）**：先 `npm run build:server`，然后把下面这条加进工具的 MCP 配置（路径换成你的绝对路径）：
+**方式二（手动）**：先 `pnpm run build:server`，然后把下面这条加进工具的 MCP 配置（路径换成你的绝对路径）：
 
 ```json
 "adbdeck-mcp": { "command": "node", "args": ["<仓库路径>/packages/mcp-server/dist/bin/mcp.js"] }

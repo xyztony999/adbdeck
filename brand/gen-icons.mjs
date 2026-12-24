@@ -7,7 +7,7 @@
 //   apps/desktop/resources/icon.png                     窗口图标（开发态与打包态同一路径，随 files 进 asar）
 //   apps/desktop/src/renderer/public/logo.svg           渲染层 favicon
 //   apps/desktop/src/renderer/src/assets/logo.svg       侧栏品牌区 / 设置页「关于」
-// 用法：npm run icons
+// 用法：pnpm run icons
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

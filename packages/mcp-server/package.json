@@ -20,7 +20,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@adbdeck/core": "*",
+    "@adbdeck/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ws": "^8.23.0",
     "zod": "^4.6.0"

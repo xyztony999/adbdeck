@@ -1,7 +1,7 @@
 // brand.mjs — adbdeck 品牌 logo 唯一事实源
 // 64 网格几何；SVG 字符串与零依赖光栅化（PNG / ICO）共用同一组常量。
 // 图形语言：深蓝底板上的白色机身手机 + 熄屏黑 + 安卓绿提示符 ❯_，右上角紫色角标 = MCP 代理接入。
-// 生成入口：brand/gen-icons.mjs（改图形只改本文件，再跑 npm run icons）。
+// 生成入口：brand/gen-icons.mjs（改图形只改本文件，再跑 pnpm run icons）。
 import { deflateSync } from 'node:zlib';
 
 export const GRADIENT = ['#1c2840', '#0b111c']; // 90°：上 → 下
